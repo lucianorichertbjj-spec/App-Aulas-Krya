@@ -14,6 +14,28 @@ const SUPABASE_ANON_KEY = 'sb_publishable_ZD9Lf2vJhoTUKXs1jl971A_viY2Ql9A';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const SCHEDULES_CLOUD_ID = '__krya_schedules__';
+const CONFIG_CLOUD_ID = '__krya_config__';
+
+// =========================================================================
+// LEITURA SEGURA DO LOCALSTORAGE (EVITA TELA BRANCA SE CORROMPER)
+// =========================================================================
+function safeReadStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function generateUniqueId(prefix = 'id') {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
 
 // =========================================================================
 // VALIDAÇÃO SEGURA DO STATUS "USED" (EVITA BUG DE TEXTO "false" SER VERDADEIRO)
@@ -101,6 +123,82 @@ function generateStaffCredentials(name, memberRole = 'prof') {
 }
 
 // =========================================================================
+// GERADOR DE CÓDIGO ÚNICO DE ALUNO (EVITA COLISÃO ENTRE MESMO NOME E IDADE)
+// =========================================================================
+function generateUniqueStudentCode(fullName, age, existingStudents = [], preferredCode = '') {
+  const existingSet = new Set(
+    (existingStudents || []).map(s => (s?.code || '').trim().toUpperCase()).filter(Boolean)
+  );
+
+  if (preferredCode) {
+    const cleanPref = preferredCode.trim().toUpperCase();
+    if (!existingSet.has(cleanPref)) return cleanPref;
+  }
+
+  const firstName = (fullName || 'ALUNO')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .split(' ')[0]
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '') || 'ALUNO';
+
+  const baseCode = `${firstName}${String(age).padStart(2, '0')}`;
+  if (!existingSet.has(baseCode)) return baseCode;
+
+  for (let i = 2; i <= 99; i++) {
+    const candidate = `${baseCode}_${i}`;
+    if (!existingSet.has(candidate)) return candidate;
+  }
+
+  return `${baseCode}_${Math.floor(100 + Math.random() * 900)}`;
+}
+
+// =========================================================================
+// COMPETÊNCIA MENSAL E ESTADO FINANCEIRO EFETIVO (COM FAMÍLIA E TOLERÂNCIA)
+// =========================================================================
+function getCurrentCompetence(date = new Date()) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
+function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
+  const isDependent = student.familyRole === 'dependente' && Boolean(student.familyTitularId);
+  const titular = isDependent
+    ? allStudents.find(s => s.id === student.familyTitularId)
+    : student;
+  const ref = titular || student;
+
+  const currentComp = getCurrentCompetence();
+  const isPaidThisMonth =
+    ref.paymentStatus === 'Em dia' &&
+    (!ref.paidCompetence || ref.paidCompetence === currentComp);
+
+  const effectiveStatus = isPaidThisMonth
+    ? 'Em dia'
+    : (ref.paymentStatus === 'Aguardando aprovação' ? 'Aguardando aprovação' : 'Pendente');
+
+  const now = new Date();
+  const todayDay = now.getDate();
+  const dueDay = Number(ref.dueDay || 5);
+  const dueLimit = dueDay + Number(toleranceDays || 0);
+
+  // Se o vencimento + tolerância já passou no mês atual e não está "Em dia", está em atraso
+  const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
+  const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue;
+
+  return {
+    isDependent,
+    titular: ref,
+    paymentStatus: effectiveStatus,
+    pendingPaymentMethod: ref.pendingPaymentMethod || '',
+    dueDay,
+    fee: isDependent ? 0 : ref.fee,
+    isBlocked,
+    isOverdue
+  };
+}
+
+// =========================================================================
 // PLANOS FAMILIARES KRYA BJJ
 // =========================================================================
 const FAMILY_PLANS = [
@@ -112,30 +210,6 @@ const FAMILY_PLANS = [
 
 function getFamilyPlanById(planId) {
   return FAMILY_PLANS.find(p => p.id === planId) || null;
-}
-
-function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
-  const isDependent = student.familyRole === 'dependente' && Boolean(student.familyTitularId);
-  const titular = isDependent
-    ? allStudents.find(s => s.id === student.familyTitularId)
-    : student;
-  const ref = titular || student;
-  const todayDay = new Date().getDate();
-  const dueLimit = Number(ref.dueDay || 5) + Number(toleranceDays || 0);
-  // Só libera se o admin confirmar e o status estiver exatamente "Em dia"
-  const isOverdue = ref.paymentStatus !== 'Em dia' && todayDay > dueLimit;
-  const isBlocked = ref.status === 'Inativo' || isOverdue;
-
-  return {
-    isDependent,
-    titular: ref,
-    paymentStatus: ref.paymentStatus,
-    pendingPaymentMethod: ref.pendingPaymentMethod || '',
-    dueDay: ref.dueDay,
-    fee: isDependent ? 0 : ref.fee,
-    isBlocked,
-    isOverdue
-  };
 }
 
 // =========================================================================
@@ -263,6 +337,15 @@ const KIDS_BELTS = [
 
 function isAdultBeltId(beltId) {
   return ['azul', 'roxa', 'marrom', 'preta'].includes(beltId);
+}
+
+function getMaxDegreesForBelt(category, beltId) {
+  const isAdultBelt = category === 'Adultos (16+)' || isAdultBeltId(beltId);
+  if (isAdultBelt) {
+    const b = ADULT_BELTS.find(x => x.id === beltId);
+    return b ? b.maxDegrees : 4;
+  }
+  return 8;
 }
 
 function getKidsClassesPerDegree(age, beltId) {
@@ -497,6 +580,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 185,
     paymentStatus: 'Em dia',
+    paidCompetence: getCurrentCompetence(),
     pendingPaymentMethod: '',
     lastPaymentMethod: 'Pix',
     status: 'Ativo',
@@ -527,6 +611,7 @@ const INITIAL_STUDENTS = [
     dueDay: 10,
     fee: 185,
     paymentStatus: 'Pendente',
+    paidCompetence: '',
     pendingPaymentMethod: '',
     lastPaymentMethod: '',
     status: 'Ativo',
@@ -557,6 +642,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 185,
     paymentStatus: 'Em dia',
+    paidCompetence: getCurrentCompetence(),
     pendingPaymentMethod: '',
     lastPaymentMethod: 'Cartão Crédito',
     status: 'Ativo',
@@ -587,6 +673,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 200,
     paymentStatus: 'Pendente',
+    paidCompetence: '',
     pendingPaymentMethod: '',
     lastPaymentMethod: '',
     status: 'Ativo',
@@ -629,6 +716,22 @@ const INITIAL_CONFIG = {
   pixCity: 'PORTO ALEGRE',
   whatsappNumber: '51995667443'
 };
+
+function normalizeConfig(parsed) {
+  if (!parsed || typeof parsed !== 'object') return { ...INITIAL_CONFIG };
+  if (!parsed.pixKey || String(parsed.pixKey).includes('00.000.000')) {
+    return {
+      ...INITIAL_CONFIG,
+      ...parsed,
+      pixKey: INITIAL_CONFIG.pixKey,
+      pixBeneficiary: INITIAL_CONFIG.pixBeneficiary,
+      pixFullName: INITIAL_CONFIG.pixFullName,
+      pixCity: INITIAL_CONFIG.pixCity,
+      whatsappNumber: INITIAL_CONFIG.whatsappNumber
+    };
+  }
+  return { ...INITIAL_CONFIG, ...parsed };
+}
 
 function extractRecord(row) {
   if (!row) return null;
@@ -685,42 +788,20 @@ export default function App() {
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState('Sincronizando com Supabase...');
   const [loadingCloud, setLoadingCloud] = useState(true);
+  const [syncAlert, setSyncAlert] = useState('');
 
-  const [students, setStudents] = useState(() => {
-    const saved = localStorage.getItem('krya_students_v1');
-    return saved ? JSON.parse(saved) : INITIAL_STUDENTS;
-  });
-  const [professors, setProfessors] = useState(() => {
-    const saved = localStorage.getItem('krya_profs_v1');
-    return saved ? JSON.parse(saved) : INITIAL_PROFESSORS;
-  });
-  const [preRegs, setPreRegs] = useState(() => {
-    const saved = localStorage.getItem('krya_preregs_v1');
-    return dedupePreRegs(saved ? JSON.parse(saved) : INITIAL_PRE_REGS);
-  });
-  const [schedules, setSchedules] = useState(() => {
-    const saved = localStorage.getItem('krya_schedules_v1');
-    return saved ? JSON.parse(saved) : INITIAL_SCHEDULES;
-  });
-  const [config, setConfig] = useState(() => {
-    const saved = localStorage.getItem('krya_config_v1');
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (!parsed.pixKey || parsed.pixKey.includes('00.000.000')) {
-        return {
-          ...INITIAL_CONFIG,
-          ...parsed,
-          pixKey: INITIAL_CONFIG.pixKey,
-          pixBeneficiary: INITIAL_CONFIG.pixBeneficiary,
-          pixFullName: INITIAL_CONFIG.pixFullName,
-          pixCity: INITIAL_CONFIG.pixCity,
-          whatsappNumber: INITIAL_CONFIG.whatsappNumber
-        };
-      }
-      return { ...INITIAL_CONFIG, ...parsed };
-    }
-    return INITIAL_CONFIG;
-  });
+  const notifySyncError = (msg) => {
+    setSyncAlert(msg);
+    setTimeout(() => {
+      setSyncAlert(prev => (prev === msg ? '' : prev));
+    }, 5000);
+  };
+
+  const [students, setStudents] = useState(() => safeReadStorage('krya_students_v1', INITIAL_STUDENTS));
+  const [professors, setProfessors] = useState(() => safeReadStorage('krya_profs_v1', INITIAL_PROFESSORS));
+  const [preRegs, setPreRegs] = useState(() => dedupePreRegs(safeReadStorage('krya_preregs_v1', INITIAL_PRE_REGS)));
+  const [schedules, setSchedules] = useState(() => safeReadStorage('krya_schedules_v1', INITIAL_SCHEDULES));
+  const [config, setConfig] = useState(() => normalizeConfig(safeReadStorage('krya_config_v1', INITIAL_CONFIG)));
 
   // HORÁRIO SELECIONADO (NO PAINEL DO ALUNO, PROFESSOR E ADMIN)
   const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
@@ -753,9 +834,10 @@ export default function App() {
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [search, setSearch] = useState('');
 
-  // ESTADOS DE RECUPERAÇÃO DE SENHA
+  // ESTADOS DE RECUPERAÇÃO DE SENHA (COM CONFIRMAÇÃO DE NASCIMENTO OU FINAL DO WHATSAPP)
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotVerifier, setForgotVerifier] = useState('');
   const [forgotError, setForgotError] = useState('');
   const [recoveredStudent, setRecoveredStudent] = useState(null);
   const [searchingRecovery, setSearchingRecovery] = useState(false);
@@ -815,19 +897,19 @@ export default function App() {
   const [lastCreatedProf, setLastCreatedProf] = useState(null);
 
   useEffect(() => {
-    localStorage.setItem('krya_students_v1', JSON.stringify(students));
+    try { localStorage.setItem('krya_students_v1', JSON.stringify(students)); } catch {}
   }, [students]);
   useEffect(() => {
-    localStorage.setItem('krya_profs_v1', JSON.stringify(professors));
+    try { localStorage.setItem('krya_profs_v1', JSON.stringify(professors)); } catch {}
   }, [professors]);
   useEffect(() => {
-    localStorage.setItem('krya_preregs_v1', JSON.stringify(preRegs));
+    try { localStorage.setItem('krya_preregs_v1', JSON.stringify(preRegs)); } catch {}
   }, [preRegs]);
   useEffect(() => {
-    localStorage.setItem('krya_schedules_v1', JSON.stringify(schedules));
+    try { localStorage.setItem('krya_schedules_v1', JSON.stringify(schedules)); } catch {}
   }, [schedules]);
   useEffect(() => {
-    localStorage.setItem('krya_config_v1', JSON.stringify(config));
+    try { localStorage.setItem('krya_config_v1', JSON.stringify(config)); } catch {}
   }, [config]);
 
   useEffect(() => {
@@ -957,14 +1039,20 @@ export default function App() {
         if (!firstError) {
           setCloudConnected(true);
           setCloudStatusMsg('Conectado ao Supabase Nuvem');
-          if (stRes.data?.length) setStudents(stRes.data.map(extractRecord));
+          if (stRes.data?.length) setStudents(stRes.data.map(extractRecord).filter(Boolean));
           if (prRes.data?.length) {
             const allPr = prRes.data.map(extractRecord).filter(Boolean);
             const schedRecord = allPr.find(x => x.id === SCHEDULES_CLOUD_ID);
             if (schedRecord && Array.isArray(schedRecord.schedules)) {
               setSchedules(schedRecord.schedules);
             }
-            const realProfs = allPr.filter(x => x.id !== SCHEDULES_CLOUD_ID && !x.isSystemConfig);
+            const cfgRecord = allPr.find(x => x.id === CONFIG_CLOUD_ID);
+            if (cfgRecord && cfgRecord.config && typeof cfgRecord.config === 'object') {
+              setConfig(normalizeConfig(cfgRecord.config));
+            }
+            const realProfs = allPr.filter(
+              x => x.id !== SCHEDULES_CLOUD_ID && x.id !== CONFIG_CLOUD_ID && !x.isSystemConfig
+            );
             if (realProfs.length) setProfessors(realProfs);
           }
           if (preRes.data?.length) setPreRegs(dedupePreRegs(preRes.data.map(extractRecord)));
@@ -1001,7 +1089,7 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const oldId = payload.old?.id;
-          if (oldId && oldId !== SCHEDULES_CLOUD_ID) {
+          if (oldId && oldId !== SCHEDULES_CLOUD_ID && oldId !== CONFIG_CLOUD_ID) {
             setProfessors(prev => prev.filter(x => x.id !== oldId));
           }
           return;
@@ -1009,6 +1097,10 @@ export default function App() {
         const rec = extractRecord(payload.new);
         if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) {
           setSchedules(rec.schedules);
+          return;
+        }
+        if (rec?.id === CONFIG_CLOUD_ID && rec.config && typeof rec.config === 'object') {
+          setConfig(normalizeConfig(rec.config));
           return;
         }
         if (rec?.id && !rec.isSystemConfig) {
@@ -1068,9 +1160,32 @@ export default function App() {
       });
   }, [initialUrlPreReg]);
 
+  const saveConfig = async (nextConfig) => {
+    const normalized = normalizeConfig(nextConfig);
+    setConfig(normalized);
+    try { localStorage.setItem('krya_config_v1', JSON.stringify(normalized)); } catch {}
+    if (supabase) {
+      const payload = {
+        id: CONFIG_CLOUD_ID,
+        isSystemConfig: true,
+        config: normalized
+      };
+      const { error } = await supabase.from('krya_professors').upsert({
+        id: CONFIG_CLOUD_ID,
+        data: payload
+      });
+      if (error) {
+        const { error: fallbackError } = await supabase.from('krya_professors').upsert(payload);
+        if (fallbackError) {
+          notifySyncError('Configuração salva no aparelho, mas falhou ao sincronizar na nuvem.');
+        }
+      }
+    }
+  };
+
   const saveSchedules = async (nextSchedules) => {
     setSchedules(nextSchedules);
-    localStorage.setItem('krya_schedules_v1', JSON.stringify(nextSchedules));
+    try { localStorage.setItem('krya_schedules_v1', JSON.stringify(nextSchedules)); } catch {}
     if (supabase) {
       const payload = {
         id: SCHEDULES_CLOUD_ID,
@@ -1082,7 +1197,10 @@ export default function App() {
         data: payload
       });
       if (error) {
-        await supabase.from('krya_professors').upsert(payload);
+        const { error: fallbackError } = await supabase.from('krya_professors').upsert(payload);
+        if (fallbackError) {
+          notifySyncError('Horário salvo no aparelho, mas falhou ao sincronizar na nuvem.');
+        }
       }
     }
   };
@@ -1095,15 +1213,51 @@ export default function App() {
     if (supabase) {
       const { error } = await supabase.from('krya_students').upsert({ id: st.id, data: st });
       if (error) {
-        await supabase.from('krya_students').upsert(st);
+        const { error: fallbackError } = await supabase.from('krya_students').upsert(st);
+        if (fallbackError) {
+          notifySyncError(`Erro ao sincronizar aluno (${st.name}) com o Supabase.`);
+        }
       }
     }
   };
 
   const deleteStudent = async (studentId) => {
-    setStudents(prev => prev.filter(x => x.id !== studentId));
+    const dependentsToUnlink = students.filter(
+      s => s.familyRole === 'dependente' && s.familyTitularId === studentId
+    );
+
+    setStudents(prev =>
+      prev
+        .filter(x => x.id !== studentId)
+        .map(s => {
+          if (s.familyRole === 'dependente' && s.familyTitularId === studentId) {
+            return {
+              ...s,
+              familyRole: 'individual',
+              familyTitularId: '',
+              familyPlanId: '',
+              fee: s.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee
+            };
+          }
+          return s;
+        })
+    );
+
     if (supabase) {
-      await supabase.from('krya_students').delete().eq('id', studentId);
+      const { error } = await supabase.from('krya_students').delete().eq('id', studentId);
+      if (error) {
+        notifySyncError('Erro ao excluir aluno no Supabase.');
+      }
+      for (const dep of dependentsToUnlink) {
+        const updatedDep = {
+          ...dep,
+          familyRole: 'individual',
+          familyTitularId: '',
+          familyPlanId: '',
+          fee: dep.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee
+        };
+        await supabase.from('krya_students').upsert({ id: updatedDep.id, data: updatedDep });
+      }
     }
   };
 
@@ -1115,7 +1269,10 @@ export default function App() {
     if (supabase) {
       const { error } = await supabase.from('krya_professors').upsert({ id: prof.id, data: prof });
       if (error) {
-        await supabase.from('krya_professors').upsert(prof);
+        const { error: fallbackError } = await supabase.from('krya_professors').upsert(prof);
+        if (fallbackError) {
+          notifySyncError('Erro ao sincronizar equipe com o Supabase.');
+        }
       }
     }
   };
@@ -1123,7 +1280,10 @@ export default function App() {
   const deleteProfessor = async (profId) => {
     setProfessors(prev => prev.filter(x => x.id !== profId));
     if (supabase) {
-      await supabase.from('krya_professors').delete().eq('id', profId);
+      const { error } = await supabase.from('krya_professors').delete().eq('id', profId);
+      if (error) {
+        notifySyncError('Erro ao excluir membro da equipe no Supabase.');
+      }
     }
   };
 
@@ -1143,7 +1303,10 @@ export default function App() {
         used: normalized.used
       });
       if (error) {
-        await supabase.from('Krya_preregs').upsert({ token: normalized.token, data: normalized });
+        const { error: fallbackError } = await supabase.from('Krya_preregs').upsert({ token: normalized.token, data: normalized });
+        if (fallbackError) {
+          notifySyncError('Erro ao sincronizar pré-cadastro com o Supabase.');
+        }
       }
     }
   };
@@ -1151,17 +1314,19 @@ export default function App() {
   const deletePreReg = async (token) => {
     setPreRegs(prev => prev.filter(x => x.token !== token));
     if (supabase) {
-      await supabase.from('Krya_preregs').delete().eq('token', token);
+      const { error } = await supabase.from('Krya_preregs').delete().eq('token', token);
+      if (error) {
+        notifySyncError('Erro ao excluir pré-cadastro no Supabase.');
+      }
     }
   };
 
   const activateStudentFromPreReg = async (pr) => {
-    const firstName = (pr.name || 'ALUNO').split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'ALUNO';
-    const code = pr.generatedCode || `${firstName}${String(Math.floor(10 + Math.random() * 89))}`;
+    const code = generateUniqueStudentCode(pr.name, 26, students, pr.generatedCode);
     const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
 
     const newStudent = {
-      id: code + '_' + Date.now().toString().slice(-3),
+      id: generateUniqueId(code),
       code,
       password: generatedPass,
       name: pr.name,
@@ -1180,6 +1345,7 @@ export default function App() {
       dueDay: 5,
       fee: config.adultFee,
       paymentStatus: 'Pendente',
+      paidCompetence: '',
       pendingPaymentMethod: '',
       lastPaymentMethod: '',
       status: 'Ativo',
@@ -1204,7 +1370,12 @@ export default function App() {
     const user = loginInput.trim();
     const pass = passInput.trim();
 
-    if (pass === config.masterPass || (user.toLowerCase() === 'master' && pass === config.masterPass)) {
+    if (!user || !pass) {
+      setLoginError('Informe seu login/código/e-mail e senha para entrar.');
+      return;
+    }
+
+    if (user.toLowerCase() === 'master' && pass === config.masterPass) {
       setLoggedProfId(null);
       setRole('master'); setActiveTab('alunos'); setSelectedFolder(null); return;
     }
@@ -1225,12 +1396,12 @@ export default function App() {
       return;
     }
 
-    if (pass === config.adminPass || (user.toLowerCase() === 'admin' && pass === config.adminPass)) {
+    if (user.toLowerCase() === 'admin' && pass === config.adminPass) {
       setLoggedProfId(null);
       setRole('admin'); setActiveTab('alunos'); setSelectedFolder(null); return;
     }
 
-    if (pass === config.profPass || (user.toLowerCase() === 'prof' && pass === config.profPass)) {
+    if (user.toLowerCase() === 'prof' && pass === config.profPass) {
       setLoggedProfId(null);
       setRole('prof');
       return;
@@ -1239,7 +1410,7 @@ export default function App() {
     const found = students.find(
       s => s.code.toLowerCase() === user.toLowerCase() || (s.email && s.email.toLowerCase() === user.toLowerCase())
     );
-    if (found && (pass === found.password || pass === found.code)) {
+    if (found && pass === found.password) {
       setLoggedStudentId(found.id);
       setRole('student');
       return;
@@ -1252,25 +1423,34 @@ export default function App() {
     setForgotError('');
     setRecoveredStudent(null);
     const emailClean = forgotEmail.trim().toLowerCase();
-    if (!emailClean) return;
+    const verifierClean = forgotVerifier.trim();
+    if (!emailClean || !verifierClean) return;
 
     setSearchingRecovery(true);
     try {
-      let found = students.find(s => s.email && s.email.trim().toLowerCase() === emailClean);
+      let allStudents = students;
 
-      if (!found && supabase) {
+      if (supabase) {
         const { data } = await supabase.from('krya_students').select('*');
         if (data?.length) {
-          const allStudents = data.map(extractRecord).filter(Boolean);
+          allStudents = data.map(extractRecord).filter(Boolean);
           setStudents(allStudents);
-          found = allStudents.find(s => s.email && s.email.trim().toLowerCase() === emailClean);
         }
       }
+
+      const found = allStudents.find(s => {
+        if (!s.email || s.email.trim().toLowerCase() !== emailClean) return false;
+        const phoneDigits = (s.phone || '').replace(/\D/g, '');
+        const last4 = phoneDigits.slice(-4);
+        const matchesBirth = Boolean(s.birthDate && s.birthDate === verifierClean);
+        const matchesPhone4 = Boolean(last4.length === 4 && verifierClean.replace(/\D/g, '') === last4);
+        return matchesBirth || matchesPhone4;
+      });
 
       if (found) {
         setRecoveredStudent(found);
       } else {
-        setForgotError('Nenhuma conta encontrada com este e-mail. Confira o endereço ou fale com a recepção da Krya BJJ.');
+        setForgotError('Dados não conferem. Confira o e-mail e a data de nascimento (AAAA-MM-DD) ou os 4 últimos dígitos do WhatsApp.');
       }
     } finally {
       setSearchingRecovery(false);
@@ -1329,14 +1509,13 @@ export default function App() {
       const category = getCategoryFromAge(age, compBirth);
       const isAdultGrad = category === 'Adultos (16+)';
       const fee = isAdultGrad ? config.adultFee : config.kidsFee;
-      const firstName = finalName.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'ALUNO';
-      const code = `${firstName}${String(age).padStart(2, '0')}`;
+      const code = generateUniqueStudentCode(finalName, age, students);
       const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
       const acceptedAt = new Date().toLocaleString('pt-BR');
       const acceptedBy = age < 18 ? (compGuardian.trim() || 'Responsável Legal') : finalName;
 
       const newStudent = {
-        id: code + '_' + Date.now().toString().slice(-3),
+        id: generateUniqueId(code),
         code,
         password: generatedPass,
         name: finalName,
@@ -1355,6 +1534,7 @@ export default function App() {
         dueDay: Number(compDueDay),
         fee,
         paymentStatus: 'Pendente',
+        paidCompetence: '',
         pendingPaymentMethod: '',
         lastPaymentMethod: '',
         status: 'Ativo',
@@ -1933,7 +2113,7 @@ export default function App() {
               cloudConnected ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-300'
             }`}>
               <span className={`w-1.5 h-1.5 rounded-full ${cloudConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-              {cloudStatusMsg}
+              {loadingCloud ? 'Sincronizando com Supabase...' : cloudStatusMsg}
             </span>
           </div>
 
@@ -1969,6 +2149,7 @@ export default function App() {
               type="button"
               onClick={() => {
                 setForgotEmail('');
+                setForgotVerifier('');
                 setForgotError('');
                 setRecoveredStudent(null);
                 setShowForgotModal(true);
@@ -2011,7 +2192,7 @@ export default function App() {
               {!recoveredStudent ? (
                 <form onSubmit={handleRecoverPassword} className="space-y-3">
                   <p className="text-xs text-slate-400">
-                    Digite o e-mail cadastrado na sua ficha de aluno para recuperar seu login e senha.
+                    Digite o e-mail cadastrado e confirme a data de nascimento (AAAA-MM-DD) ou os 4 últimos dígitos do WhatsApp.
                   </p>
                   <input
                     type="email"
@@ -2019,6 +2200,14 @@ export default function App() {
                     placeholder="seuemail@exemplo.com"
                     value={forgotEmail}
                     onChange={(e) => setForgotEmail(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Data (AAAA-MM-DD) ou 4 últimos dígitos do WhatsApp"
+                    value={forgotVerifier}
+                    onChange={(e) => setForgotVerifier(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none"
                   />
                   {forgotError && <p className="text-xs text-red-400">{forgotError}</p>}
@@ -2164,6 +2353,12 @@ export default function App() {
         </div>
 
         <div className="max-w-md mx-auto p-4 space-y-4">
+          {syncAlert && (
+            <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
+              {syncAlert}
+            </div>
+          )}
+
           {!isAppInstalled && (
             <button
               type="button"
@@ -2186,7 +2381,7 @@ export default function App() {
                   ? `A mensalidade do Plano Familiar (Titular: ${fin.titular.name}) está ${isAwaitingApproval ? 'aguardando aprovação' : 'pendente'}. O check-in será liberado assim que o administrador da Krya BJJ aprovar o pagamento.`
                   : isAwaitingApproval
                   ? `Pagamento via ${pendingMethod} informado. O check-in será liberado automaticamente assim que o administrador da Krya BJJ confirmar o recebimento.`
-                  : 'Sua mensalidade está vencida. Escolha a forma de pagamento abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
+                  : 'Sua mensalidade está vencida ou pendente. Escolha a forma de pagamento abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
               </div>
             </div>
           )}
@@ -2431,7 +2626,7 @@ export default function App() {
               </div>
             )}
 
-            {!fin.isDependent && fin.paymentStatus === 'Pendente' && st.familyRequest?.status !== 'pending' && (
+            {!fin.isDependent && fin.paymentStatus !== 'Em dia' && !isAwaitingApproval && st.familyRequest?.status !== 'pending' && (
               <button
                 onClick={() => {
                   setCopiedPix(false);
@@ -2444,7 +2639,7 @@ export default function App() {
               </button>
             )}
 
-            {!fin.isDependent && fin.paymentStatus === 'Pendente' && st.familyRequest?.status === 'pending' && (
+            {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status === 'pending' && (
               <div className="w-full py-3 px-4 rounded-xl bg-slate-800/80 border border-amber-500/30 text-amber-300 text-xs font-semibold text-center">
                 Pagamento temporariamente travado — aguardando aprovação do Plano Familiar pela Krya BJJ.
               </div>
@@ -2674,7 +2869,7 @@ export default function App() {
                     onClick={() => {
                       navigator.clipboard?.writeText(pixPayload);
                       setCopiedPix(true);
-                      if (st.paymentStatus !== 'Em dia') {
+                      if (fin.paymentStatus !== 'Em dia') {
                         saveStudent({
                           ...st,
                           paymentStatus: 'Aguardando aprovação',
@@ -2693,7 +2888,7 @@ export default function App() {
                     target="_blank"
                     rel="noreferrer"
                     onClick={() => {
-                      if (st.paymentStatus !== 'Em dia') {
+                      if (fin.paymentStatus !== 'Em dia') {
                         saveStudent({
                           ...st,
                           paymentStatus: 'Aguardando aprovação',
@@ -2785,6 +2980,12 @@ export default function App() {
         </div>
 
         <div className="max-w-lg mx-auto p-4 space-y-4">
+          {syncAlert && (
+            <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
+              {syncAlert}
+            </div>
+          )}
+
           {renderBirthdayBanner(false)}
 
           {/* SELETOR DE HORÁRIO ATUAL DO PROFESSOR + CONFIRMAÇÃO DE PRESENÇAS */}
@@ -2870,7 +3071,8 @@ export default function App() {
               .map(st => {
                 const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
                 const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
-                const readyForDegree = target > 0 && st.classesInCurrentDegree >= target;
+                const maxDeg = getMaxDegreesForBelt(st.category, st.beltId);
+                const readyForDegree = target > 0 && st.classesInCurrentDegree >= target && st.degrees < maxDeg;
                 const readyForBlue = needsBlueBeltTransition(st);
                 const bdayToday = isBirthdayToday(st.birthDate);
 
@@ -2904,7 +3106,7 @@ export default function App() {
                           )}
                         </div>
                         <div className="text-xs text-slate-400">
-                          {st.category} • {st.degrees}º Grau • {st.classesInCurrentDegree}/{target || 'IBJJF'} aulas
+                          {st.category} • {st.degrees}/{maxDeg}º Grau • {st.classesInCurrentDegree}/{target || 'IBJJF'} aulas
                         </div>
                       </div>
                       <button
@@ -2934,10 +3136,15 @@ export default function App() {
 
                     <div className="flex items-center justify-between pt-1">
                       <button
-                        onClick={() => saveStudent({ ...st, degrees: st.degrees + 1, classesInCurrentDegree: 0 })}
-                        className="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-amber-300 font-semibold"
+                        disabled={st.degrees >= maxDeg}
+                        onClick={() => saveStudent({
+                          ...st,
+                          degrees: Math.min(maxDeg, st.degrees + 1),
+                          classesInCurrentDegree: 0
+                        })}
+                        className="text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-lg text-amber-300 font-semibold"
                       >
-                        + Conceder Grau
+                        {st.degrees >= maxDeg ? `Limite (${maxDeg}º Grau)` : '+ Conceder Grau'}
                       </button>
                       {!isAdultBelt && (
                         <div className="flex gap-1.5">
@@ -2976,23 +3183,26 @@ export default function App() {
   // =========================================================================
   const isMaster = role === 'master';
   const visibleStaff = isMaster ? professors : onlyProfessors;
+  const currentCompetence = getCurrentCompetence();
 
   const totalRevenue = students
-    .filter(s => s.familyRole !== 'dependente' && s.paymentStatus === 'Em dia')
+    .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Em dia')
     .reduce((acc, s) => acc + Number(s.fee || 0), 0);
   const pendingRevenue = students
-    .filter(s => s.familyRole !== 'dependente' && s.paymentStatus !== 'Em dia')
+    .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus !== 'Em dia')
     .reduce((acc, s) => acc + Number(s.fee || 0), 0);
   const awaitingApprovalCount = students.filter(
-    s => s.familyRole !== 'dependente' && s.paymentStatus === 'Aguardando aprovação'
+    s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Aguardando aprovação'
   ).length;
   const familyRequests = students.filter(s => s.familyRequest?.status === 'pending');
 
   const sortedFinancialStudents = [...students].sort((a, b) => {
     if (a.familyRole === 'dependente' && b.familyRole !== 'dependente') return 1;
     if (b.familyRole === 'dependente' && a.familyRole !== 'dependente') return -1;
+    const statusA = getEffectiveFinancialState(a, students, config.dueToleranceDays).paymentStatus;
+    const statusB = getEffectiveFinancialState(b, students, config.dueToleranceDays).paymentStatus;
     const order = { 'Aguardando aprovação': 0, 'Pendente': 1, 'Em dia': 2 };
-    return (order[a.paymentStatus] ?? 1) - (order[b.paymentStatus] ?? 1);
+    return (order[statusA] ?? 1) - (order[statusB] ?? 1);
   });
 
   const adultStudents = students.filter(s => s.category === 'Adultos (16+)');
@@ -3074,6 +3284,12 @@ export default function App() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
+        {syncAlert && (
+          <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
+            {syncAlert}
+          </div>
+        )}
+
         {renderBirthdayBanner(true)}
 
         <div className="flex gap-2 overflow-x-auto pb-2">
@@ -3222,7 +3438,7 @@ export default function App() {
                     e.preventDefault();
                     if (!newSchedTime.trim() || !newSchedTitle.trim()) return;
                     const created = {
-                      id: 'h_' + Date.now(),
+                      id: generateUniqueId('h'),
                       time: newSchedTime.trim(),
                       title: newSchedTitle.trim(),
                       tatame: newSchedTatame,
@@ -3490,7 +3706,7 @@ export default function App() {
                           if (!newProfName.trim()) return;
                           const { login, password } = generateStaffCredentials(newProfName.trim(), newProfRole);
                           const created = {
-                            id: (newProfRole === 'admin' ? 'admin-' : 'prof-') + Date.now(),
+                            id: generateUniqueId(newProfRole === 'admin' ? 'admin' : 'prof'),
                             name: newProfName.trim(),
                             role: newProfRole,
                             login,
@@ -3924,7 +4140,7 @@ export default function App() {
           <div className="mt-2 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-                <div className="text-xs text-slate-400">Recebido no Mês</div>
+                <div className="text-xs text-slate-400">Recebido ({currentCompetence})</div>
                 <div className="text-xl font-black text-emerald-400 mt-1">R$ {totalRevenue},00</div>
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -3995,7 +4211,7 @@ export default function App() {
             <div className="space-y-2.5">
               {sortedFinancialStudents.map(st => {
                 const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
-                const isWaiting = !fin.isDependent && st.paymentStatus === 'Aguardando aprovação';
+                const isWaiting = !fin.isDependent && fin.paymentStatus === 'Aguardando aprovação';
                 const waitMethod = st.pendingPaymentMethod || 'Pix';
                 const plan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
 
@@ -4047,9 +4263,15 @@ export default function App() {
                       }`}>
                         {fin.paymentStatus === 'Em dia' ? 'Liberado ✓' : fin.paymentStatus}
                       </span>
-                    ) : st.paymentStatus === 'Em dia' ? (
+                    ) : fin.paymentStatus === 'Em dia' ? (
                       <button
-                        onClick={() => saveStudent({ ...st, paymentStatus: 'Pendente', pendingPaymentMethod: '', lastPaymentMethod: '' })}
+                        onClick={() => saveStudent({
+                          ...st,
+                          paymentStatus: 'Pendente',
+                          paidCompetence: '',
+                          pendingPaymentMethod: '',
+                          lastPaymentMethod: ''
+                        })}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold shrink-0"
                       >
                         Em dia ✓
@@ -4059,6 +4281,7 @@ export default function App() {
                         onClick={() => saveStudent({
                           ...st,
                           paymentStatus: 'Em dia',
+                          paidCompetence: currentCompetence,
                           status: 'Ativo',
                           lastPaymentMethod: waitMethod,
                           pendingPaymentMethod: ''
@@ -4091,7 +4314,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.masterPass}
-                  onChange={(e) => setConfig({ ...config, masterPass: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, masterPass: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -4100,7 +4323,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.adminPass}
-                  onChange={(e) => setConfig({ ...config, adminPass: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, adminPass: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -4109,7 +4332,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.profPass}
-                  onChange={(e) => setConfig({ ...config, profPass: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, profPass: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -4120,7 +4343,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.pixKey}
-                  onChange={(e) => setConfig({ ...config, pixKey: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
                 />
               </div>
@@ -4129,7 +4352,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.pixBeneficiary}
-                  onChange={(e) => setConfig({ ...config, pixBeneficiary: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, pixBeneficiary: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -4138,7 +4361,7 @@ export default function App() {
                 <input
                   type="text"
                   value={config.whatsappNumber || ''}
-                  onChange={(e) => setConfig({ ...config, whatsappNumber: e.target.value })}
+                  onChange={(e) => saveConfig({ ...config, whatsappNumber: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
                 />
               </div>
@@ -4149,7 +4372,7 @@ export default function App() {
                   min={0}
                   max={15}
                   value={config.dueToleranceDays ?? 3}
-                  onChange={(e) => setConfig({ ...config, dueToleranceDays: Number(e.target.value) })}
+                  onChange={(e) => saveConfig({ ...config, dueToleranceDays: Number(e.target.value) })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -4390,6 +4613,10 @@ export default function App() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              const nextPaidComp =
+                editingStudent.paymentStatus === 'Em dia'
+                  ? (editingStudent.paidCompetence || currentCompetence)
+                  : '';
               await saveStudent({
                 ...editingStudent,
                 age: calculateAge(editingStudent.birthDate),
@@ -4397,7 +4624,8 @@ export default function App() {
                 classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
                 monthsInBelt: Number(editingStudent.monthsInBelt) || 0,
                 fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
-                dueDay: Number(editingStudent.dueDay) || 5
+                dueDay: Number(editingStudent.dueDay) || 5,
+                paidCompetence: nextPaidComp
               });
               setEditingStudent(null);
               setConfirmDelete(false);
@@ -5012,6 +5240,7 @@ export default function App() {
                     saveStudent({
                       ...manualPayStudent,
                       paymentStatus: 'Em dia',
+                      paidCompetence: currentCompetence,
                       status: 'Ativo',
                       lastPaymentMethod: method,
                       pendingPaymentMethod: ''
