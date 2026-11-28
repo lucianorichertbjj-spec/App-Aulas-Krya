@@ -209,6 +209,10 @@ const KIDS_BELTS = [
   { id: 'verde_preta', name: 'Verde / Preta', bgClass: 'bg-emerald-600', mainHex: '#059669', stripeClass: 'bg-zinc-950', stripeHex: '#09090b' },
 ];
 
+function isAdultBeltId(beltId) {
+  return ['azul', 'roxa', 'marrom', 'preta'].includes(beltId);
+}
+
 function getKidsClassesPerDegree(age, beltId) {
   const isBrancaCinza = beltId.startsWith('branca') || beltId.startsWith('cinza');
   const isAmarelaLaranja = beltId.startsWith('amarela') || beltId.startsWith('laranja');
@@ -238,7 +242,7 @@ function calculateAge(birthDateStr) {
   return Math.max(4, age);
 }
 
-// IDADE PELO ANO DE NASCIMENTO (NO ANO QUE COMPLETA 16 ANOS JÁ É GRADUAÇÃO ADULTA)
+// IDADE PELO ANO DE NASCIMENTO (NO ANO QUE COMPLETA 15 JÁ LIBERA AZUL; 16 JÁ É ADULTO)
 function getGraduationYearAge(birthDateStr, fallbackAge = 18) {
   if (!birthDateStr) return fallbackAge;
   const birthYear = new Date(birthDateStr + 'T12:00:00').getFullYear();
@@ -255,6 +259,17 @@ function getCategoryFromAge(age, birthDateStr = null) {
 
 function isKidsOrJuvenilCategory(category) {
   return category === 'Kids / Juvenil (7-15)' || category === 'Kids / Juvenil (7-16)';
+}
+
+// FAIXAS DISPONÍVEIS NO SELETOR (A PARTIR DO ANO QUE COMPLETA 15 ANOS JÁ LIBERA FAIXA AZUL)
+function getAvailableBelts(category, birthDateStr, age) {
+  if (category === 'Adultos (16+)') return ADULT_BELTS;
+  const yearAge = getGraduationYearAge(birthDateStr, age);
+  if (yearAge >= 15) {
+    const blueBelt = ADULT_BELTS.find(b => b.id === 'azul');
+    return [...KIDS_BELTS, { ...blueBelt, name: 'Azul (Juvenil / Adulto)' }];
+  }
+  return KIDS_BELTS;
 }
 
 function needsBlueBeltTransition(student) {
@@ -313,9 +328,9 @@ function buildRecoveryMailtoLink(email, name, code, password) {
 // COMPONENTE VISUAL DA FAIXA
 // =========================================================================
 function BeltVisual({ category, beltId, degrees = 0, behavioral = {} }) {
-  const isAdult = category === 'Adultos (16+)';
+  const useAdultVisual = category === 'Adultos (16+)' || isAdultBeltId(beltId);
 
-  if (isAdult) {
+  if (useAdultVisual) {
     const b = ADULT_BELTS.find(x => x.id === beltId) || ADULT_BELTS[0];
     return (
       <div className="w-full max-w-xs mx-auto my-2">
@@ -1756,12 +1771,13 @@ export default function App() {
 
     const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
     const isAdult = st.category === 'Adultos (16+)';
-    const targetClasses = isAdult
+    const isAdultBelt = isAdult || isAdultBeltId(st.beltId);
+    const targetClasses = isAdultBelt
       ? getAdultClassesPerDegree(st.beltId)
       : getKidsClassesPerDegree(st.age, st.beltId);
     const remainingClasses = targetClasses > 0 ? Math.max(0, targetClasses - st.classesInCurrentDegree) : 0;
     const progressPct = targetClasses > 0 ? Math.min(100, Math.round((st.classesInCurrentDegree / targetClasses) * 100)) : 100;
-    const beltName = isAdult
+    const beltName = isAdultBelt
       ? (ADULT_BELTS.find(b => b.id === st.beltId)?.name || 'Branca')
       : (KIDS_BELTS.find(b => b.id === st.beltId)?.name || 'Branca');
 
@@ -1884,7 +1900,7 @@ export default function App() {
               </div>
             )}
 
-            {!isAdult && (
+            {!isAdultBelt && (
               <div className="mt-3 text-[11px] text-slate-400 bg-slate-950/70 rounded-xl py-1.5 px-3 flex justify-between">
                 <span>Tempo na faixa (mín. 6 meses):</span>
                 <span className={st.monthsInBelt >= 6 ? 'text-emerald-400 font-bold' : 'text-amber-300 font-semibold'}>
@@ -2376,8 +2392,8 @@ export default function App() {
             {students
               .filter(s => s.name.toLowerCase().includes(search.toLowerCase()))
               .map(st => {
-                const isAdult = st.category === 'Adultos (16+)';
-                const target = isAdult ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
+                const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
+                const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                 const readyForDegree = target > 0 && st.classesInCurrentDegree >= target;
                 const readyForBlue = needsBlueBeltTransition(st);
 
@@ -2441,7 +2457,7 @@ export default function App() {
                       >
                         + Conceder Grau
                       </button>
-                      {!isAdult && (
+                      {!isAdultBelt && (
                         <div className="flex gap-1.5">
                           {[
                             { key: 'rel', color: 'bg-yellow-400', title: 'Relacionamento' },
@@ -3068,8 +3084,8 @@ export default function App() {
                     {(currentFolderObj?.items || [])
                       .filter(s => s.name.toLowerCase().includes(search.toLowerCase()) || s.code.toLowerCase().includes(search.toLowerCase()))
                       .map(st => {
-                        const isAdult = st.category === 'Adultos (16+)';
-                        const target = isAdult ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
+                        const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
+                        const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                         const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                         const readyForBlue = needsBlueBeltTransition(st);
                         return (
@@ -4051,7 +4067,7 @@ export default function App() {
                       const age = calculateAge(birthDate);
                       const category = getCategoryFromAge(age, birthDate);
                       const wasKids = editingStudent.category !== 'Adultos (16+)';
-                      const validBelts = category === 'Adultos (16+)' ? ADULT_BELTS : KIDS_BELTS;
+                      const validBelts = getAvailableBelts(category, birthDate, age);
                       let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
                       if (wasKids && category === 'Adultos (16+)') {
                         beltId = 'azul';
@@ -4068,7 +4084,7 @@ export default function App() {
                     onChange={(e) => {
                       const category = e.target.value;
                       const wasKids = editingStudent.category !== 'Adultos (16+)';
-                      const validBelts = category === 'Adultos (16+)' ? ADULT_BELTS : KIDS_BELTS;
+                      const validBelts = getAvailableBelts(category, editingStudent.birthDate, editingStudent.age);
                       let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
                       if (wasKids && category === 'Adultos (16+)') {
                         beltId = 'azul';
@@ -4092,7 +4108,7 @@ export default function App() {
                     onChange={(e) => setEditingStudent({ ...editingStudent, beltId: e.target.value })}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"
                   >
-                    {(editingStudent.category === 'Adultos (16+)' ? ADULT_BELTS : KIDS_BELTS).map(b => (
+                    {getAvailableBelts(editingStudent.category, editingStudent.birthDate, editingStudent.age).map(b => (
                       <option key={b.id} value={b.id}>{b.name}</option>
                     ))}
                   </select>
