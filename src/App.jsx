@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText
 } from 'lucide-react';
 
 // =========================================================================
@@ -734,6 +734,7 @@ export default function App() {
   const [compWantFamily, setCompWantFamily] = useState(false);
   const [compFamilyPlanId, setCompFamilyPlanId] = useState('1a_1k');
   const [compFamilyMembers, setCompFamilyMembers] = useState('');
+  const [compAcceptedTerms, setCompAcceptedTerms] = useState(false);
 
   // MODAL DE SOLICITAÇÃO DE PLANO FAMILIAR (NO PAINEL DO ALUNO)
   const [showFamilyReqModal, setShowFamilyReqModal] = useState(false);
@@ -1260,6 +1261,8 @@ export default function App() {
 
   const handleFinishPreReg = async (e) => {
     e.preventDefault();
+    if (!compAcceptedTerms) return;
+
     const pr =
       preRegs.find(p => p.token === activePreRegToken) ||
       urlPreRegFallback ||
@@ -1279,6 +1282,8 @@ export default function App() {
       const firstName = finalName.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'ALUNO';
       const code = `${firstName}${String(age).padStart(2, '0')}`;
       const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
+      const acceptedAt = new Date().toLocaleString('pt-BR');
+      const acceptedBy = age < 18 ? (compGuardian.trim() || 'Responsável Legal') : finalName;
 
       const newStudent = {
         id: code + '_' + Date.now().toString().slice(-3),
@@ -1310,6 +1315,9 @@ export default function App() {
           ? { planId: compFamilyPlanId, membersText: compFamilyMembers.trim(), status: 'pending' }
           : null,
         pendingCheckin: null,
+        termsAccepted: true,
+        termsAcceptedAt: acceptedAt,
+        termsAcceptedBy: acceptedBy,
         photo: compPhoto
       };
 
@@ -1435,6 +1443,7 @@ export default function App() {
     const previewAge = calculateAge(compBirth);
     const previewCat = getCategoryFromAge(previewAge, compBirth);
     const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
+    const isMinor = previewAge < 18;
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
@@ -1539,7 +1548,7 @@ export default function App() {
             <form onSubmit={handleFinishPreReg} className="space-y-3.5">
               <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-xs">
                 <div className="text-amber-400 font-semibold">Pré-cadastro ({pr.token})</div>
-                <p className="text-slate-400 mt-0.5">Complete seus dados abaixo e salve para receber seu login e senha na hora.</p>
+                <p className="text-slate-400 mt-0.5">Complete seus dados abaixo e aceite o termo para receber seu login e senha na hora.</p>
               </div>
 
               <div>
@@ -1603,7 +1612,7 @@ export default function App() {
                 </div>
               </div>
 
-              {previewAge < 18 && (
+              {isMinor && (
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">Nome Completo do Responsável (Pai/Mãe)</label>
                   <input
@@ -1714,12 +1723,60 @@ export default function App() {
                 )}
               </div>
 
+              {/* TERMO DE RESPONSABILIDADE E CONDUTA KRYA BJJ */}
+              <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  Termo de Responsabilidade e Conduta — Krya BJJ
+                </div>
+
+                <div className="max-h-40 overflow-y-auto pr-1.5 text-[11px] text-slate-300 leading-relaxed space-y-2 border-y border-slate-800 py-2.5">
+                  <p>
+                    {isMinor
+                      ? <>Na qualidade de responsável legal pelo(a) aluno(a) <strong>{compName || 'menor'}</strong>, declaro estar ciente e autorizo sua participação nos treinos de Brazilian Jiu-Jitsu na <strong>Krya BJJ</strong>, concordando integralmente com as cláusulas abaixo:</>
+                      : <>Eu, <strong>{compName || 'aluno(a)'}</strong>, declaro estar ciente e concordo integralmente com as cláusulas abaixo para a prática de Brazilian Jiu-Jitsu na <strong>Krya BJJ</strong>:</>}
+                  </p>
+                  <p>
+                    <strong>1. Riscos da Prática:</strong> O Jiu-Jitsu é uma arte marcial de contato físico intenso que envolve quedas, projeções, imobilizações, chaves articulares e estrangulamentos. Estou ciente de que, mesmo com toda a orientação técnica e segurança no tatame, existem riscos inerentes à modalidade (como torções, contusões e lesões), assumindo total responsabilidade pela prática e isentando a Krya BJJ e seus professores de responsabilidade por acidentes decorrentes do treino.
+                  </p>
+                  <p>
+                    <strong>2. Aptidão Física e Saúde:</strong> Declaro que {isMinor ? 'o(a) aluno(a) está' : 'estou'} apto(a) fisicamente para atividades de alta intensidade, não possuindo restrições médicas omitidas, comprometendo-me a informar imediatamente qualquer condição de saúde ou lesão prévia.
+                  </p>
+                  <p>
+                    <strong>3. Respeito, Disciplina e Tatame Sagrado:</strong> Reconheço que o Jiu-Jitsu é um esporte fundamentado no respeito, na disciplina e na hierarquia. O tatame é um espaço sagrado para os lutadores, devendo ser tratado com máxima seriedade, zelo e respeito absoluto ao professor/mestre responsável pela aula, bem como aos colegas de treino.
+                  </p>
+                  <p>
+                    <strong>4. Higiene e Conduta:</strong> Comprometo-me a manter kimono limpo, unhas cortadas, não pisar descalço fora do tatame nem calçado sobre ele, e não treinar em caso de ferimentos abertos ou lesões de pele contagiosas.
+                  </p>
+                  <p>
+                    <strong>5. Uso de Imagem:</strong> Autorizo o uso gratuito de fotos e vídeos registrados durante treinos, eventos e graduações para divulgação institucional nas redes sociais e materiais da Krya BJJ.
+                  </p>
+                </div>
+
+                <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer pt-0.5">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={compAcceptedTerms}
+                    onChange={(e) => setCompAcceptedTerms(e.target.checked)}
+                    className="mt-0.5 rounded accent-emerald-500 shrink-0"
+                  />
+                  <span>
+                    Li, estou ciente dos riscos e <strong>concordo integralmente</strong> com o Termo de Responsabilidade e Conduta da Krya BJJ.
+                  </span>
+                </label>
+              </div>
+
               <button
                 type="submit"
-                disabled={submittingPreReg}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-sm transition shadow-lg"
+                disabled={submittingPreReg || !compAcceptedTerms}
+                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold text-sm transition shadow-lg"
               >
-                {submittingPreReg ? 'Salvando Ficha...' : 'Finalizar Cadastro e Gerar Login e Senha'}
+                {submittingPreReg
+                  ? 'Salvando Ficha...'
+                  : !compAcceptedTerms
+                  ? 'Concorde com o Termo para Concluir'
+                  : 'Concordo — Finalizar Cadastro'}
               </button>
             </form>
           )}
@@ -3563,6 +3620,7 @@ export default function App() {
                           setCompName(pr.name || '');
                           setCompPhone(pr.phone || '');
                           setCompEmail(pr.email || '');
+                          setCompAcceptedTerms(false);
                           setRole('complete_prereg');
                         }}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs"
@@ -4235,6 +4293,22 @@ export default function App() {
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
                   />
                 </div>
+              </div>
+
+              {/* REGISTRO DO TERMO DE RESPONSABILIDADE */}
+              <div className={`rounded-xl p-2.5 border text-[11px] flex items-center gap-2 ${
+                editingStudent.termsAccepted
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                  : 'bg-slate-950 border-slate-800 text-slate-400'
+              }`}>
+                <FileText className="w-4 h-4 shrink-0" />
+                {editingStudent.termsAccepted ? (
+                  <span>
+                    <strong>Termo assinado digitalmente</strong> por {editingStudent.termsAcceptedBy || editingStudent.name} em {editingStudent.termsAcceptedAt}.
+                  </span>
+                ) : (
+                  <span>Termo de responsabilidade ainda não registrado digitalmente (cadastro antigo/manual).</span>
+                )}
               </div>
 
               {/* CONFIGURAÇÃO DE PLANO FAMILIAR */}
