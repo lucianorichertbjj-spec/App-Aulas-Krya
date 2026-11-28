@@ -23,6 +23,56 @@ function isPreRegUsed(val) {
 }
 
 // =========================================================================
+// FUNÇÕES DE ANIVERSARIANTES
+// =========================================================================
+function getDaysUntilBirthday(birthDateStr) {
+  if (!birthDateStr || !birthDateStr.includes('-')) return null;
+  const parts = birthDateStr.split('-');
+  if (parts.length < 3) return null;
+  const month = Number(parts[1]) - 1;
+  const day = Number(parts[2]);
+  if (Number.isNaN(month) || Number.isNaN(day)) return null;
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let nextBday = new Date(now.getFullYear(), month, day);
+  if (nextBday < today) {
+    nextBday = new Date(now.getFullYear() + 1, month, day);
+  }
+  const diffMs = nextBday.getTime() - today.getTime();
+  return Math.round(diffMs / (1000 * 60 * 60 * 24));
+}
+
+function isBirthdayToday(birthDateStr) {
+  return getDaysUntilBirthday(birthDateStr) === 0;
+}
+
+function getTurningAge(birthDateStr, fallbackAge = 0) {
+  if (!birthDateStr || !birthDateStr.includes('-')) return fallbackAge;
+  const birthYear = Number(birthDateStr.split('-')[0]);
+  if (Number.isNaN(birthYear)) return fallbackAge;
+  return Math.max(1, new Date().getFullYear() - birthYear);
+}
+
+function formatBirthDayMonth(birthDateStr) {
+  if (!birthDateStr || !birthDateStr.includes('-')) return '';
+  const [, m, d] = birthDateStr.split('-');
+  return `${d}/${m}`;
+}
+
+function buildBirthdayWhatsAppLink(student) {
+  const firstName = (student.name || 'Atleta').split(' ')[0];
+  const isMinor = student.age < 18 && student.guardianName;
+  const greeting = isMinor
+    ? `Olá ${student.guardianName}! Hoje é um dia muito especial: aniversário do(a) ${firstName}! 🎉🥋`
+    : `Parabéns, ${firstName}! 🎉🥋`;
+  const msg = `${greeting}\n\nA família Krya BJJ deseja muita saúde, disciplina, alegrias e grandes conquistas dentro e fora do tatame! Feliz aniversário! Oss! 🖤💛`;
+  const digits = (student.phone || '').replace(/\D/g, '');
+  const prefix = digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text=';
+  return `${prefix}${encodeURIComponent(msg)}`;
+}
+
+// =========================================================================
 // GRADE DE HORÁRIOS PADRÃO KRYA BJJ (EDITÁVEL PELO MASTER)
 // =========================================================================
 const INITIAL_SCHEDULES = [
@@ -1364,6 +1414,20 @@ export default function App() {
     [preRegs]
   );
 
+  // ANIVERSARIANTES DO DIA E DOS PRÓXIMOS 7 DIAS
+  const todayBirthdays = useMemo(
+    () => students.filter(s => isBirthdayToday(s.birthDate)),
+    [students]
+  );
+
+  const upcomingBirthdays = useMemo(
+    () => students
+      .map(s => ({ student: s, days: getDaysUntilBirthday(s.birthDate) }))
+      .filter(x => x.days !== null && x.days >= 1 && x.days <= 7)
+      .sort((a, b) => a.days - b.days),
+    [students]
+  );
+
   // TODOS OS CHECK-INS PENDENTES DE APROVAÇÃO (SINCRONIZADOS VIA SUPABASE)
   const allPendingCheckinStudents = useMemo(
     () => students.filter(s => Boolean(s.pendingCheckin?.scheduleId)),
@@ -1379,6 +1443,72 @@ export default function App() {
     () => allPendingCheckinStudents.filter(s => s.pendingCheckin?.scheduleId === activeStaffSchedule?.id),
     [allPendingCheckinStudents, activeStaffSchedule]
   );
+
+  // COMPONENTE DO BANNER DE ANIVERSARIANTES (MASTER, ADMIN E PROFESSOR)
+  const renderBirthdayBanner = (showUpcoming = false) => {
+    if (todayBirthdays.length === 0 && (!showUpcoming || upcomingBirthdays.length === 0)) {
+      return null;
+    }
+
+    return (
+      <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3.5 space-y-2.5">
+        {todayBirthdays.length > 0 && (
+          <div className="space-y-2">
+            <div className="text-xs font-black text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+              <span>🎂</span>
+              {todayBirthdays.length === 1
+                ? 'Aniversariante do Dia!'
+                : `Aniversariantes do Dia (${todayBirthdays.length})!`}
+            </div>
+            {todayBirthdays.map(st => {
+              const turning = getTurningAge(st.birthDate, st.age);
+              return (
+                <div
+                  key={st.id}
+                  className="bg-slate-900/90 border border-amber-500/30 rounded-xl p-2.5 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-white truncate">
+                      {st.name} <span className="text-amber-400">({turning} anos)</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate">
+                      {st.category}{st.guardianName ? ` • Resp.: ${st.guardianName}` : ''}
+                    </div>
+                  </div>
+                  <a
+                    href={buildBirthdayWhatsAppLink(st)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs shrink-0 transition"
+                  >
+                    Mandar Parabéns
+                  </a>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {showUpcoming && upcomingBirthdays.length > 0 && (
+          <div className={todayBirthdays.length > 0 ? 'pt-2 border-t border-amber-500/20' : ''}>
+            <div className="text-[11px] font-bold text-slate-300 mb-1">
+              🎉 Próximos 7 dias:
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {upcomingBirthdays.map(({ student: st, days }) => (
+                <span
+                  key={st.id}
+                  className="text-[11px] bg-slate-900 border border-slate-700 text-slate-200 px-2.5 py-1 rounded-lg"
+                >
+                  <strong>{st.name.split(' ')[0]}</strong> • {formatBirthDayMonth(st.birthDate)} ({days === 1 ? 'amanhã' : `em ${days} dias`})
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // MODAL DE INSTRUÇÕES PARA INSTALAR O APP (iPHONE / ANDROID)
   const renderInstallModal = () => {
@@ -2655,6 +2785,8 @@ export default function App() {
         </div>
 
         <div className="max-w-lg mx-auto p-4 space-y-4">
+          {renderBirthdayBanner(false)}
+
           {/* SELETOR DE HORÁRIO ATUAL DO PROFESSOR + CONFIRMAÇÃO DE PRESENÇAS */}
           <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
             <div className="flex items-center justify-between">
@@ -2690,7 +2822,10 @@ export default function App() {
                 {checkinsForActiveSchedule.map(st => (
                   <div key={st.id} className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 p-2.5 rounded-xl">
                     <div className="min-w-0">
-                      <div className="text-sm font-bold text-white truncate">{st.name}</div>
+                      <div className="text-sm font-bold text-white truncate flex items-center gap-1.5">
+                        <span className="truncate">{st.name}</span>
+                        {isBirthdayToday(st.birthDate) && <span title="Aniversariante do dia!">🎂</span>}
+                      </div>
                       <div className="text-[11px] text-slate-400">{st.category} • {st.code}</div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -2737,6 +2872,7 @@ export default function App() {
                 const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                 const readyForDegree = target > 0 && st.classesInCurrentDegree >= target;
                 const readyForBlue = needsBlueBeltTransition(st);
+                const bdayToday = isBirthdayToday(st.birthDate);
 
                 return (
                   <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
@@ -2751,6 +2887,11 @@ export default function App() {
                       <div className="flex-1">
                         <div className="font-bold text-white flex items-center gap-2 flex-wrap">
                           {st.name}
+                          {bdayToday && (
+                            <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 font-black px-2 py-0.5 rounded-full">
+                              🎂 ANIVERSÁRIO
+                            </span>
+                          )}
                           {readyForDegree && (
                             <span className="text-[10px] bg-emerald-500 text-slate-950 font-black px-2 py-0.5 rounded-full">
                               PRONTO P/ GRAU
@@ -2932,7 +3073,9 @@ export default function App() {
         </div>
       </div>
 
-      <div className="max-w-4xl mx-auto px-4 pt-4">
+      <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
+        {renderBirthdayBanner(true)}
+
         <div className="flex gap-2 overflow-x-auto pb-2">
           {[
             { id: 'alunos', label: `Turmas & Equipe (${students.length + visibleStaff.length})`, icon: Users },
@@ -2970,7 +3113,7 @@ export default function App() {
 
         {/* ABA: HORÁRIOS & PRESENÇAS (ADMIN / MASTER) */}
         {activeTab === 'horarios' && (
-          <div className="mt-4 space-y-4">
+          <div className="mt-2 space-y-4">
             <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="font-bold text-sm text-amber-400 flex items-center gap-1.5">
@@ -3005,7 +3148,10 @@ export default function App() {
                   {checkinsForActiveSchedule.map(st => (
                     <div key={st.id} className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 p-3 rounded-xl">
                       <div>
-                        <div className="font-bold text-sm text-white">{st.name}</div>
+                        <div className="font-bold text-sm text-white flex items-center gap-1.5">
+                          <span>{st.name}</span>
+                          {isBirthdayToday(st.birthDate) && <span title="Aniversariante do dia!">🎂</span>}
+                        </div>
                         <div className="text-xs text-slate-400">{st.category} • {st.code}</div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -3135,7 +3281,7 @@ export default function App() {
         )}
 
         {activeTab === 'alunos' && (
-          <div className="mt-4 space-y-4">
+          <div className="mt-2 space-y-4">
             {!selectedFolder ? (
               <>
                 <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -3429,6 +3575,7 @@ export default function App() {
                         const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                         const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                         const readyForBlue = needsBlueBeltTransition(st);
+                        const bdayToday = isBirthdayToday(st.birthDate);
                         return (
                           <div
                             key={st.id}
@@ -3453,6 +3600,11 @@ export default function App() {
                               <div className="flex-1 min-w-0">
                                 <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 flex-wrap">
                                   <span className="truncate">{st.name}</span>
+                                  {bdayToday && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">
+                                      🎂 Hoje
+                                    </span>
+                                  )}
                                   {fin.isBlocked && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 shrink-0">
                                       Inativo
@@ -3559,7 +3711,7 @@ export default function App() {
 
         {/* ABA: ALUNOS PRÉ-CADASTRADOS (SOMENTE PENDENTES) */}
         {activeTab === 'precadastro' && (
-          <div className="mt-4 space-y-3">
+          <div className="mt-2 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm text-slate-300">Alunos Pré-Cadastrados (Aguardando Ficha)</h2>
               <button
@@ -3651,7 +3803,7 @@ export default function App() {
 
         {/* ABA: ALUNOS CADASTRADOS (MATRÍCULA CONCLUÍDA) */}
         {activeTab === 'cadastrados' && (
-          <div className="mt-4 space-y-3">
+          <div className="mt-2 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-bold text-sm text-slate-300">Alunos Cadastrados ({students.length})</h2>
             </div>
@@ -3691,6 +3843,11 @@ export default function App() {
                       <div className="min-w-0 flex-1">
                         <div className="font-bold text-white truncate flex items-center gap-2">
                           <span className="truncate">{st.name}</span>
+                          {isBirthdayToday(st.birthDate) && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold shrink-0">
+                              🎂 Hoje
+                            </span>
+                          )}
                           {fin.isBlocked && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold shrink-0">
                               Inativo
@@ -3764,7 +3921,7 @@ export default function App() {
         )}
 
         {activeTab === 'financeiro' && (
-          <div className="mt-4 space-y-4">
+          <div className="mt-2 space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
                 <div className="text-xs text-slate-400">Recebido no Mês</div>
@@ -3926,7 +4083,7 @@ export default function App() {
         )}
 
         {activeTab === 'config' && isMaster && (
-          <div className="mt-4 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div className="mt-2 bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
             <h3 className="font-bold text-sm text-amber-400">Senhas de Acesso, Pix, WhatsApp & Tolerância</h3>
             <div className="grid sm:grid-cols-3 gap-3 text-xs">
               <div>
