@@ -13,6 +13,7 @@ const SUPABASE_URL = 'https://rihcrmjdryqjyuqxdapk.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_ZD9Lf2vJhoTUKXs1jl971A_viY2Ql9A';
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+const SCHEDULES_CLOUD_ID = '__krya_schedules__';
 
 // =========================================================================
 // VALIDAÇÃO SEGURA DO STATUS "USED" (EVITA BUG DE TEXTO "false" SER VERDADEIRO)
@@ -854,7 +855,15 @@ export default function App() {
           setCloudConnected(true);
           setCloudStatusMsg('Conectado ao Supabase Nuvem');
           if (stRes.data?.length) setStudents(stRes.data.map(extractRecord));
-          if (prRes.data?.length) setProfessors(prRes.data.map(extractRecord));
+          if (prRes.data?.length) {
+            const allPr = prRes.data.map(extractRecord).filter(Boolean);
+            const schedRecord = allPr.find(x => x.id === SCHEDULES_CLOUD_ID);
+            if (schedRecord && Array.isArray(schedRecord.schedules)) {
+              setSchedules(schedRecord.schedules);
+            }
+            const realProfs = allPr.filter(x => x.id !== SCHEDULES_CLOUD_ID && !x.isSystemConfig);
+            if (realProfs.length) setProfessors(realProfs);
+          }
           if (preRes.data?.length) setPreRegs(dedupePreRegs(preRes.data.map(extractRecord)));
         } else {
           console.error('Erro Supabase SELECT:', firstError);
@@ -889,11 +898,17 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const oldId = payload.old?.id;
-          if (oldId) setProfessors(prev => prev.filter(x => x.id !== oldId));
+          if (oldId && oldId !== SCHEDULES_CLOUD_ID) {
+            setProfessors(prev => prev.filter(x => x.id !== oldId));
+          }
           return;
         }
         const rec = extractRecord(payload.new);
-        if (rec?.id) {
+        if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) {
+          setSchedules(rec.schedules);
+          return;
+        }
+        if (rec?.id && !rec.isSystemConfig) {
           setProfessors(prev => {
             const exists = prev.some(x => x.id === rec.id);
             return exists ? prev.map(x => x.id === rec.id ? rec : x) : [...prev, rec];
@@ -949,6 +964,25 @@ export default function App() {
         }
       });
   }, [initialUrlPreReg]);
+
+  const saveSchedules = async (nextSchedules) => {
+    setSchedules(nextSchedules);
+    localStorage.setItem('krya_schedules_v1', JSON.stringify(nextSchedules));
+    if (supabase) {
+      const payload = {
+        id: SCHEDULES_CLOUD_ID,
+        isSystemConfig: true,
+        schedules: nextSchedules
+      };
+      const { error } = await supabase.from('krya_professors').upsert({
+        id: SCHEDULES_CLOUD_ID,
+        data: payload
+      });
+      if (error) {
+        await supabase.from('krya_professors').upsert(payload);
+      }
+    }
+  };
 
   const saveStudent = async (st) => {
     setStudents(prev => {
@@ -2718,7 +2752,7 @@ export default function App() {
                         <button
                           type="button"
                           title="Excluir horário"
-                          onClick={() => setSchedules(prev => prev.filter(x => x.id !== sc.id))}
+                          onClick={() => saveSchedules(schedules.filter(x => x.id !== sc.id))}
                           className="p-2 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-300 transition"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -2741,7 +2775,7 @@ export default function App() {
                       tatame: newSchedTatame,
                       days: newSchedDays.trim() || 'Seg a Sex'
                     };
-                    setSchedules(prev => [...prev, created]);
+                    saveSchedules([...schedules, created]);
                     setNewSchedTitle('');
                   }}
                   className="pt-3 border-t border-slate-800 space-y-2.5"
@@ -3659,7 +3693,7 @@ export default function App() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!editingSchedule.time.trim() || !editingSchedule.title.trim()) return;
-              setSchedules(prev => prev.map(sc =>
+              const updated = schedules.map(sc =>
                 sc.id === editingSchedule.id
                   ? {
                       ...editingSchedule,
@@ -3668,7 +3702,8 @@ export default function App() {
                       days: editingSchedule.days.trim() || 'Seg a Sex'
                     }
                   : sc
-              ));
+              );
+              saveSchedules(updated);
               setEditingSchedule(null);
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
