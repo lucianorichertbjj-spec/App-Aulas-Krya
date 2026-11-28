@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download
 } from 'lucide-react';
 
 // =========================================================================
@@ -583,6 +583,50 @@ function extractRecord(row) {
 export default function App() {
   const initialUrlPreReg = useMemo(() => getInitialUrlPreReg(), []);
 
+  // CONTROLE DE INSTALAÇÃO DO APP (PWA)
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [isAppInstalled, setIsAppInstalled] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator?.standalone === true;
+  });
+  const [showInstallModal, setShowInstallModal] = useState(false);
+
+  const isIOS = useMemo(() => {
+    if (typeof window === 'undefined') return false;
+    return /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+  }, []);
+
+  useEffect(() => {
+    const handleBeforeInstallPrompt = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    const handleAppInstalled = () => {
+      setIsAppInstalled(true);
+      setDeferredInstallPrompt(null);
+      setShowInstallModal(false);
+    };
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, []);
+
+  const handleInstallClick = async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const { outcome } = await deferredInstallPrompt.userChoice;
+      if (outcome === 'accepted') {
+        setIsAppInstalled(true);
+      }
+      setDeferredInstallPrompt(null);
+    } else {
+      setShowInstallModal(true);
+    }
+  };
+
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudStatusMsg, setCloudStatusMsg] = useState('Sincronizando com Supabase...');
   const [loadingCloud, setLoadingCloud] = useState(true);
@@ -782,6 +826,7 @@ export default function App() {
       setShowPixModal(false);
       setShowForgotModal(false);
       setShowFamilyReqModal(false);
+      setShowInstallModal(false);
       setManualPayStudent(null);
       setEditingStudent(null);
       setEditingProf(null);
@@ -1318,6 +1363,57 @@ export default function App() {
     [allPendingCheckinStudents, activeStaffSchedule]
   );
 
+  // MODAL DE INSTRUÇÕES PARA INSTALAR O APP (iPHONE / ANDROID)
+  const renderInstallModal = () => {
+    if (!showInstallModal) return null;
+    return (
+      <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+        <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
+              <Download className="w-4 h-4" /> Instalar App Krya BJJ
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowInstallModal(false)}
+              className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {isIOS ? (
+            <div className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
+              <p>Para instalar no <strong>iPhone (Safari)</strong>:</p>
+              <ol className="list-decimal list-inside space-y-1.5 text-slate-200">
+                <li>Toque no botão <strong>Compartilhar</strong> (quadrado com seta para cima) na barra inferior do Safari.</li>
+                <li>Role para baixo e toque em <strong>Adicionar à Tela de Início</strong>.</li>
+                <li>Toque em <strong>Adicionar</strong> no canto superior direito.</li>
+              </ol>
+            </div>
+          ) : (
+            <div className="space-y-2.5 text-xs text-slate-300 leading-relaxed">
+              <p>Para instalar no <strong>Android (Chrome)</strong>:</p>
+              <ol className="list-decimal list-inside space-y-1.5 text-slate-200">
+                <li>Toque nos <strong>3 pontinhos (⋮)</strong> no canto superior direito do navegador.</li>
+                <li>Toque em <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</li>
+                <li>Confirme em <strong>Instalar</strong>.</li>
+              </ol>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowInstallModal(false)}
+            className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+          >
+            Entendi
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   // =========================================================================
   // TELA DE FICHA CADASTRAL DO ALUNO (LINK DE PRÉ-CADASTRO)
   // =========================================================================
@@ -1685,6 +1781,17 @@ export default function App() {
             >
               Esqueci minha senha
             </button>
+
+            {!isAppInstalled && (
+              <button
+                type="button"
+                onClick={handleInstallClick}
+                className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 transition"
+              >
+                <Download className="w-4 h-4 text-amber-400" />
+                Instalar App da Krya BJJ no Celular
+              </button>
+            )}
           </form>
         </div>
 
@@ -1783,6 +1890,8 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {renderInstallModal()}
       </div>
     );
   }
@@ -1858,6 +1967,17 @@ export default function App() {
         </div>
 
         <div className="max-w-md mx-auto p-4 space-y-4">
+          {!isAppInstalled && (
+            <button
+              type="button"
+              onClick={handleInstallClick}
+              className="w-full py-2.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 transition"
+            >
+              <Download className="w-4 h-4" />
+              Instalar App da Krya BJJ na Tela Inicial
+            </button>
+          )}
+
           {fin.isBlocked && (
             <div className="bg-red-950/70 border border-red-600/60 rounded-2xl p-3.5 flex items-start gap-2.5">
               <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
@@ -2318,6 +2438,8 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {renderInstallModal()}
       </div>
     );
   }
