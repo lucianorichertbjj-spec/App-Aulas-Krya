@@ -26,7 +26,7 @@ function isPreRegUsed(val) {
 // =========================================================================
 const INITIAL_SCHEDULES = [
   { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Qua / Sex' },
-  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-16)', tatame: 'Tatame 1', days: 'Seg a Sex' },
+  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-15)', tatame: 'Tatame 1', days: 'Seg a Sex' },
   { id: 'h_1930_inic', time: '19:30', title: 'Adultos Iniciantes', tatame: 'Tatame 2', days: 'Seg a Sex' },
   { id: 'h_1930_adul', time: '19:30', title: 'Adultos (16+)', tatame: 'Tatame 1', days: 'Seg a Sex' },
   { id: 'h_2030_spar', time: '20:30', title: 'Adultos / Sparring', tatame: 'Tatame 1', days: 'Seg a Sex' },
@@ -238,10 +238,28 @@ function calculateAge(birthDateStr) {
   return Math.max(4, age);
 }
 
-function getCategoryFromAge(age) {
+// IDADE PELO ANO DE NASCIMENTO (NO ANO QUE COMPLETA 16 ANOS JÁ É GRADUAÇÃO ADULTA)
+function getGraduationYearAge(birthDateStr, fallbackAge = 18) {
+  if (!birthDateStr) return fallbackAge;
+  const birthYear = new Date(birthDateStr + 'T12:00:00').getFullYear();
+  if (Number.isNaN(birthYear)) return fallbackAge;
+  return new Date().getFullYear() - birthYear;
+}
+
+function getCategoryFromAge(age, birthDateStr = null) {
+  const yearAge = getGraduationYearAge(birthDateStr, age);
+  if (yearAge >= 16) return 'Adultos (16+)';
   if (age <= 6) return 'Baby Kids (4-6)';
-  if (age <= 16) return 'Kids / Juvenil (7-16)';
-  return 'Adultos (16+)';
+  return 'Kids / Juvenil (7-15)';
+}
+
+function isKidsOrJuvenilCategory(category) {
+  return category === 'Kids / Juvenil (7-15)' || category === 'Kids / Juvenil (7-16)';
+}
+
+function needsBlueBeltTransition(student) {
+  if (!student || student.category === 'Adultos (16+)') return false;
+  return getGraduationYearAge(student.birthDate, student.age) >= 16;
 }
 
 function compressImage(file) {
@@ -401,7 +419,7 @@ const INITIAL_STUDENTS = [
     phone: '(51) 99999-1111',
     birthDate: '2014-09-22',
     age: 12,
-    category: 'Kids / Juvenil (7-16)',
+    category: 'Kids / Juvenil (7-15)',
     beltId: 'amarela',
     degrees: 2,
     classesInCurrentDegree: 14,
@@ -459,7 +477,7 @@ const INITIAL_STUDENTS = [
     phone: '(51) 99999-3333',
     birthDate: '2012-03-15',
     age: 14,
-    category: 'Kids / Juvenil (7-16)',
+    category: 'Kids / Juvenil (7-15)',
     beltId: 'laranja',
     degrees: 6,
     classesInCurrentDegree: 19,
@@ -1153,8 +1171,9 @@ export default function App() {
       const finalPhone = compPhone.trim() || pr.phone || '';
       const finalEmail = compEmail.trim() || pr.email || '';
       const age = calculateAge(compBirth);
-      const category = getCategoryFromAge(age);
-      const fee = age <= 16 ? config.kidsFee : config.adultFee;
+      const category = getCategoryFromAge(age, compBirth);
+      const isAdultGrad = category === 'Adultos (16+)';
+      const fee = isAdultGrad ? config.adultFee : config.kidsFee;
       const firstName = finalName.split(' ')[0].toUpperCase().replace(/[^A-Z]/g, '') || 'ALUNO';
       const code = `${firstName}${String(age).padStart(2, '0')}`;
       const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
@@ -1174,7 +1193,7 @@ export default function App() {
         classesInCurrentDegree: 0,
         monthsInBelt: 0,
         behavioral: { rel: false, comp: false, notas: false, hab: false },
-        guardianName: age <= 16 ? compGuardian : '',
+        guardianName: age < 18 ? compGuardian : '',
         address: `${compAddress}${compNumber ? ', nº ' + compNumber : ''}`,
         dueDay: Number(compDueDay),
         fee,
@@ -1260,8 +1279,8 @@ export default function App() {
       (activePreRegToken ? { token: activePreRegToken, name: compName, phone: compPhone, email: compEmail, used: false } : null);
 
     const previewAge = calculateAge(compBirth);
-    const previewCat = getCategoryFromAge(previewAge);
-    const previewFee = previewAge <= 16 ? config.kidsFee : config.adultFee;
+    const previewCat = getCategoryFromAge(previewAge, compBirth);
+    const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
@@ -1430,7 +1449,7 @@ export default function App() {
                 </div>
               </div>
 
-              {previewAge <= 16 && (
+              {previewAge < 18 && (
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">Nome Completo do Responsável (Pai/Mãe)</label>
                   <input
@@ -2360,6 +2379,7 @@ export default function App() {
                 const isAdult = st.category === 'Adultos (16+)';
                 const target = isAdult ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                 const readyForDegree = target > 0 && st.classesInCurrentDegree >= target;
+                const readyForBlue = needsBlueBeltTransition(st);
 
                 return (
                   <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
@@ -2372,11 +2392,16 @@ export default function App() {
                         </div>
                       )}
                       <div className="flex-1">
-                        <div className="font-bold text-white flex items-center gap-2">
+                        <div className="font-bold text-white flex items-center gap-2 flex-wrap">
                           {st.name}
                           {readyForDegree && (
                             <span className="text-[10px] bg-emerald-500 text-slate-950 font-black px-2 py-0.5 rounded-full">
                               PRONTO P/ GRAU
+                            </span>
+                          )}
+                          {readyForBlue && (
+                            <span className="text-[10px] bg-blue-500 text-white font-black px-2 py-0.5 rounded-full">
+                              16 ANOS • FAIXA AZUL
                             </span>
                           )}
                         </div>
@@ -2393,6 +2418,21 @@ export default function App() {
                     </div>
 
                     <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
+
+                    {readyForBlue && (
+                      <button
+                        onClick={() => saveStudent({
+                          ...st,
+                          category: 'Adultos (16+)',
+                          beltId: 'azul',
+                          degrees: 0,
+                          classesInCurrentDegree: 0
+                        })}
+                        className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition"
+                      >
+                        Promover para Adultos (16+) — Faixa Azul
+                      </button>
+                    )}
 
                     <div className="flex items-center justify-between pt-1">
                       <button
@@ -2458,7 +2498,7 @@ export default function App() {
   });
 
   const adultStudents = students.filter(s => s.category === 'Adultos (16+)');
-  const kidsStudents = students.filter(s => s.category === 'Kids / Juvenil (7-16)');
+  const kidsStudents = students.filter(s => isKidsOrJuvenilCategory(s.category));
   const babyKidsStudents = students.filter(s => s.category === 'Baby Kids (4-6)');
 
   const folderDefinitions = [
@@ -2473,7 +2513,7 @@ export default function App() {
     {
       id: 'kids',
       title: 'Kids / Juvenil',
-      subtitle: 'Categoria 7 a 16 anos',
+      subtitle: 'Categoria 7 a 15 anos',
       count: kidsStudents.length,
       accentClass: 'bg-blue-500/15 text-blue-400 border-blue-500/30',
       items: kidsStudents
@@ -3031,6 +3071,7 @@ export default function App() {
                         const isAdult = st.category === 'Adultos (16+)';
                         const target = isAdult ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                         const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
+                        const readyForBlue = needsBlueBeltTransition(st);
                         return (
                           <div
                             key={st.id}
@@ -3053,11 +3094,16 @@ export default function App() {
                                 </div>
                               )}
                               <div className="flex-1 min-w-0">
-                                <div className="font-bold text-sm text-white truncate flex items-center gap-1.5">
+                                <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 flex-wrap">
                                   <span className="truncate">{st.name}</span>
                                   {fin.isBlocked && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 shrink-0">
                                       Inativo
+                                    </span>
+                                  )}
+                                  {readyForBlue && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 shrink-0">
+                                      16 Anos • Azul
                                     </span>
                                   )}
                                 </div>
@@ -3089,6 +3135,25 @@ export default function App() {
                             </div>
 
                             <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
+
+                            {readyForBlue && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  saveStudent({
+                                    ...st,
+                                    category: 'Adultos (16+)',
+                                    beltId: 'azul',
+                                    degrees: 0,
+                                    classesInCurrentDegree: 0
+                                  });
+                                }}
+                                className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition"
+                              >
+                                Promover para Adultos (16+) — Faixa Azul
+                              </button>
+                            )}
 
                             <div
                               className="flex items-center justify-between text-xs pt-1 border-t border-slate-800 gap-2"
@@ -3984,9 +4049,13 @@ export default function App() {
                     onChange={(e) => {
                       const birthDate = e.target.value;
                       const age = calculateAge(birthDate);
-                      const category = getCategoryFromAge(age);
+                      const category = getCategoryFromAge(age, birthDate);
+                      const wasKids = editingStudent.category !== 'Adultos (16+)';
                       const validBelts = category === 'Adultos (16+)' ? ADULT_BELTS : KIDS_BELTS;
-                      const beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      if (wasKids && category === 'Adultos (16+)') {
+                        beltId = 'azul';
+                      }
                       setEditingStudent({ ...editingStudent, birthDate, age, category, beltId });
                     }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
@@ -3995,17 +4064,21 @@ export default function App() {
                 <div>
                   <label className="text-slate-400 block mb-1">Categoria</label>
                   <select
-                    value={editingStudent.category}
+                    value={isKidsOrJuvenilCategory(editingStudent.category) ? 'Kids / Juvenil (7-15)' : editingStudent.category}
                     onChange={(e) => {
                       const category = e.target.value;
+                      const wasKids = editingStudent.category !== 'Adultos (16+)';
                       const validBelts = category === 'Adultos (16+)' ? ADULT_BELTS : KIDS_BELTS;
-                      const beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      if (wasKids && category === 'Adultos (16+)') {
+                        beltId = 'azul';
+                      }
                       setEditingStudent({ ...editingStudent, category, beltId });
                     }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                   >
                     <option value="Adultos (16+)">Adultos (16+)</option>
-                    <option value="Kids / Juvenil (7-16)">Kids / Juvenil (7-16)</option>
+                    <option value="Kids / Juvenil (7-15)">Kids / Juvenil (7-15)</option>
                     <option value="Baby Kids (4-6)">Baby Kids (4-6)</option>
                   </select>
                 </div>
