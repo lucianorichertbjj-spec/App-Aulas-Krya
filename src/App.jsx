@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard
 } from 'lucide-react';
 
 // =========================================================================
@@ -80,6 +80,7 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
     isDependent,
     titular: ref,
     paymentStatus: ref.paymentStatus,
+    pendingPaymentMethod: ref.pendingPaymentMethod || '',
     dueDay: ref.dueDay,
     fee: isDependent ? 0 : ref.fee,
     isBlocked,
@@ -446,6 +447,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 185,
     paymentStatus: 'Em dia',
+    pendingPaymentMethod: '',
     lastPaymentMethod: 'Pix',
     status: 'Ativo',
     familyRole: 'individual',
@@ -475,6 +477,7 @@ const INITIAL_STUDENTS = [
     dueDay: 10,
     fee: 185,
     paymentStatus: 'Pendente',
+    pendingPaymentMethod: '',
     lastPaymentMethod: '',
     status: 'Ativo',
     familyRole: 'individual',
@@ -504,6 +507,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 185,
     paymentStatus: 'Em dia',
+    pendingPaymentMethod: '',
     lastPaymentMethod: 'Cartão Crédito',
     status: 'Ativo',
     familyRole: 'individual',
@@ -533,6 +537,7 @@ const INITIAL_STUDENTS = [
     dueDay: 5,
     fee: 200,
     paymentStatus: 'Pendente',
+    pendingPaymentMethod: '',
     lastPaymentMethod: '',
     status: 'Ativo',
     familyRole: 'individual',
@@ -738,7 +743,9 @@ export default function App() {
   const [showPassModal, setShowPassModal] = useState(false);
   const [newStudentPass, setNewStudentPass] = useState('');
 
+  // MODAL DE PAGAMENTO DO ALUNO (ESCOLHA DE FORMA: PIX, CARTÃO OU DINHEIRO)
   const [showPixModal, setShowPixModal] = useState(false);
+  const [payModalStep, setPayModalStep] = useState('choose'); // 'choose' | 'pix'
   const [copiedPix, setCopiedPix] = useState(false);
 
   const [manualPayStudent, setManualPayStudent] = useState(null);
@@ -1122,6 +1129,7 @@ export default function App() {
       dueDay: 5,
       fee: config.adultFee,
       paymentStatus: 'Pendente',
+      pendingPaymentMethod: '',
       lastPaymentMethod: '',
       status: 'Ativo',
       familyRole: 'individual',
@@ -1292,6 +1300,7 @@ export default function App() {
         dueDay: Number(compDueDay),
         fee,
         paymentStatus: 'Pendente',
+        pendingPaymentMethod: '',
         lastPaymentMethod: '',
         status: 'Ativo',
         familyRole: 'individual',
@@ -1699,7 +1708,7 @@ export default function App() {
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs"
                     />
                     <p className="text-[11px] text-slate-400">
-                      O pedido será analisado e aprovado pela administração da Krya BJJ antes de liberar o Pix.
+                      O pedido será analisado e aprovado pela administração da Krya BJJ antes de liberar o pagamento.
                     </p>
                   </div>
                 )}
@@ -1929,6 +1938,7 @@ export default function App() {
 
     const familyPlan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
     const isAwaitingApproval = fin.paymentStatus === 'Aguardando aprovação';
+    const pendingMethod = st.pendingPaymentMethod || 'Pix';
 
     const pixPayload = generatePixPayload({
       key: config.pixKey,
@@ -1988,8 +1998,8 @@ export default function App() {
                 {fin.isDependent
                   ? `A mensalidade do Plano Familiar (Titular: ${fin.titular.name}) está ${isAwaitingApproval ? 'aguardando aprovação' : 'pendente'}. O check-in será liberado assim que o administrador da Krya BJJ aprovar o pagamento.`
                   : isAwaitingApproval
-                  ? 'Recebemos seu aviso de pagamento. O check-in será liberado automaticamente assim que o administrador da Krya BJJ confirmar o pagamento.'
-                  : 'Sua mensalidade está vencida. Realize o pagamento via Pix abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
+                  ? `Pagamento via ${pendingMethod} informado. O check-in será liberado automaticamente assim que o administrador da Krya BJJ confirmar o recebimento.`
+                  : 'Sua mensalidade está vencida. Escolha a forma de pagamento abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
               </div>
             </div>
           )}
@@ -2160,7 +2170,7 @@ export default function App() {
             )}
           </div>
 
-          {/* CARD DE MENSALIDADE, PLANO FAMILIAR E PAGAMENTO PIX */}
+          {/* CARD DE MENSALIDADE, PLANO FAMILIAR E FORMAS DE PAGAMENTO */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -2185,28 +2195,51 @@ export default function App() {
                   ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
               }`}>
-                {isAwaitingApproval ? 'Aguardando aprovação da Krya BJJ' : fin.paymentStatus}
+                {isAwaitingApproval ? 'Aguardando aprovação' : fin.paymentStatus}
               </span>
             </div>
 
             {!fin.isDependent && isAwaitingApproval && (
               <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-3 space-y-2.5">
-                <p className="text-xs text-blue-200 leading-relaxed">
-                  Seu pagamento está <strong>aguardando aprovação do administrador da Krya BJJ</strong>. Envie o comprovante no WhatsApp para agilizar a liberação:
-                </p>
-                <a
-                  href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
-                >
-                  Enviar Comprovante no WhatsApp da Krya BJJ
-                </a>
+                {pendingMethod === 'Pix' ? (
+                  <>
+                    <p className="text-xs text-blue-200 leading-relaxed">
+                      Pagamento via <strong>Pix</strong> está <strong>aguardando aprovação do administrador da Krya BJJ</strong>. Envie o comprovante no WhatsApp para agilizar:
+                    </p>
+                    <a
+                      href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
+                    >
+                      Enviar Comprovante no WhatsApp da Krya BJJ
+                    </a>
+                    <button
+                      onClick={() => {
+                        setPayModalStep('pix');
+                        setShowPixModal(true);
+                      }}
+                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                    >
+                      Ver Código Pix Novamente
+                    </button>
+                  </>
+                ) : (
+                  <p className="text-xs text-blue-200 leading-relaxed">
+                    Forma escolhida: <strong>{pendingMethod}</strong>. Efetue o pagamento na recepção da Krya BJJ e aguarde o administrador aprovar no painel.
+                  </p>
+                )}
+
                 <button
-                  onClick={() => setShowPixModal(true)}
-                  className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
+                  type="button"
+                  onClick={() => {
+                    setPayModalStep('choose');
+                    setCopiedPix(false);
+                    setShowPixModal(true);
+                  }}
+                  className="w-full py-1.5 text-[11px] text-slate-400 hover:text-amber-300 underline"
                 >
-                  Ver Código Pix Novamente
+                  Trocar forma de pagamento
                 </button>
               </div>
             )}
@@ -2215,17 +2248,18 @@ export default function App() {
               <button
                 onClick={() => {
                   setCopiedPix(false);
+                  setPayModalStep('choose');
                   setShowPixModal(true);
                 }}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg"
               >
-                <QrCode className="w-4 h-4" /> Aperte aqui para fazer o pagamento
+                <DollarSign className="w-4 h-4" /> Aperte aqui para fazer o pagamento
               </button>
             )}
 
             {!fin.isDependent && fin.paymentStatus === 'Pendente' && st.familyRequest?.status === 'pending' && (
               <div className="w-full py-3 px-4 rounded-xl bg-slate-800/80 border border-amber-500/30 text-amber-300 text-xs font-semibold text-center">
-                Pagamento Pix temporariamente travado — aguardando aprovação do Plano Familiar pela Krya BJJ.
+                Pagamento temporariamente travado — aguardando aprovação do Plano Familiar pela Krya BJJ.
               </div>
             )}
 
@@ -2298,7 +2332,7 @@ export default function App() {
             >
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
               <p className="text-xs text-slate-400">
-                Escolha o combo e informe os nomes dos familiares. A administração da Krya BJJ fará a aprovação e o vínculo antes de liberar o Pix.
+                Escolha o combo e informe os nomes dos familiares. A administração da Krya BJJ fará a aprovação e o vínculo antes de liberar o pagamento.
               </p>
               <select
                 value={reqFamilyPlanId}
@@ -2338,12 +2372,14 @@ export default function App() {
           </div>
         )}
 
-        {/* MODAL DE PAGAMENTO PIX */}
+        {/* MODAL DE PAGAMENTO (ESCOLHA: PIX, CARTÃO OU DINHEIRO) */}
         {showPixModal && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-center">
               <div className="flex items-center justify-between">
-                <h3 className="font-bold text-base text-white">Pagamento Pix • Krya BJJ</h3>
+                <h3 className="font-bold text-base text-white">
+                  {payModalStep === 'choose' ? 'Escolha como pagar' : 'Pagamento Pix • Krya BJJ'}
+                </h3>
                 <button
                   onClick={() => setShowPixModal(false)}
                   className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
@@ -2354,53 +2390,145 @@ export default function App() {
 
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
                 <div className="text-slate-400">
-                  Valor: <strong className="text-emerald-400 text-sm">R$ {st.fee},00</strong>
+                  Valor da Mensalidade: <strong className="text-emerald-400 text-sm">R$ {st.fee},00</strong>
                 </div>
-                <div className="text-slate-400">
-                  Favorecido: <strong className="text-slate-200">{config.pixFullName || config.pixBeneficiary}</strong>
-                </div>
+                {payModalStep === 'pix' && (
+                  <div className="text-slate-400">
+                    Favorecido: <strong className="text-slate-200">{config.pixFullName || config.pixBeneficiary}</strong>
+                  </div>
+                )}
               </div>
 
-              <div className="bg-white p-3 rounded-2xl w-44 h-44 mx-auto flex items-center justify-center">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(pixPayload)}`}
-                  alt="QR Code Pix"
-                  className="w-full h-full"
-                />
-              </div>
+              {payModalStep === 'choose' ? (
+                <div className="space-y-2.5 text-left">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCopiedPix(false);
+                      setPayModalStep('pix');
+                    }}
+                    className="w-full p-3.5 rounded-2xl bg-slate-950 hover:bg-emerald-500/15 border border-slate-800 hover:border-emerald-500/50 flex items-center justify-between transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                        <QrCode className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-bold text-sm text-white">Pix</div>
+                        <div className="text-[11px] text-slate-400">Gera QR Code e Copia e Cola</div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-emerald-400" />
+                  </button>
 
-              <button
-                onClick={() => {
-                  navigator.clipboard?.writeText(pixPayload);
-                  setCopiedPix(true);
-                  if (st.paymentStatus !== 'Em dia') {
-                    saveStudent({ ...st, paymentStatus: 'Aguardando aprovação' });
-                  }
-                }}
-                className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
-              >
-                {copiedPix ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                {copiedPix ? 'Código Pix Copiado! Pague no seu banco' : 'Copiar Pix Copia e Cola'}
-              </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveStudent({
+                        ...st,
+                        paymentStatus: 'Aguardando aprovação',
+                        pendingPaymentMethod: 'Cartão (Crédito/Débito)'
+                      });
+                      setShowPixModal(false);
+                    }}
+                    className="w-full p-3.5 rounded-2xl bg-slate-950 hover:bg-amber-500/15 border border-slate-800 hover:border-amber-500/50 flex items-center justify-between transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
+                        <CreditCard className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-bold text-sm text-white">Cartão (Crédito / Débito)</div>
+                        <div className="text-[11px] text-slate-400">Passar na maquininha da academia</div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-amber-400" />
+                  </button>
 
-              <a
-                href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => {
-                  if (st.paymentStatus !== 'Em dia') {
-                    saveStudent({ ...st, paymentStatus: 'Aguardando aprovação' });
-                  }
-                  setShowPixModal(false);
-                }}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
-              >
-                Enviar Comprovante no WhatsApp da Krya BJJ
-              </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      saveStudent({
+                        ...st,
+                        paymentStatus: 'Aguardando aprovação',
+                        pendingPaymentMethod: 'Dinheiro'
+                      });
+                      setShowPixModal(false);
+                    }}
+                    className="w-full p-3.5 rounded-2xl bg-slate-950 hover:bg-blue-500/15 border border-slate-800 hover:border-blue-500/50 flex items-center justify-between transition"
+                  >
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center">
+                        <DollarSign className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <div className="font-bold text-sm text-white">Dinheiro</div>
+                        <div className="text-[11px] text-slate-400">Pagar presencialmente na recepção</div>
+                      </div>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-blue-400" />
+                  </button>
 
-              <p className="text-[11px] text-slate-400">
-                Após pagar no seu banco, envie o comprovante no WhatsApp para o administrador aprovar seu pagamento.
-              </p>
+                  <p className="text-[11px] text-slate-400 text-center pt-1">
+                    Em todas as opções, o pagamento será confirmado pelo administrador da Krya BJJ.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="bg-white p-3 rounded-2xl w-44 h-44 mx-auto flex items-center justify-center">
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(pixPayload)}`}
+                      alt="QR Code Pix"
+                      className="w-full h-full"
+                    />
+                  </div>
+
+                  <button
+                    onClick={() => {
+                      navigator.clipboard?.writeText(pixPayload);
+                      setCopiedPix(true);
+                      if (st.paymentStatus !== 'Em dia') {
+                        saveStudent({
+                          ...st,
+                          paymentStatus: 'Aguardando aprovação',
+                          pendingPaymentMethod: 'Pix'
+                        });
+                      }
+                    }}
+                    className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
+                  >
+                    {copiedPix ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {copiedPix ? 'Código Pix Copiado! Pague no seu banco' : 'Copiar Pix Copia e Cola'}
+                  </button>
+
+                  <a
+                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={() => {
+                      if (st.paymentStatus !== 'Em dia') {
+                        saveStudent({
+                          ...st,
+                          paymentStatus: 'Aguardando aprovação',
+                          pendingPaymentMethod: 'Pix'
+                        });
+                      }
+                      setShowPixModal(false);
+                    }}
+                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
+                  >
+                    Enviar Comprovante no WhatsApp da Krya BJJ
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => setPayModalStep('choose')}
+                    className="w-full py-1.5 text-xs text-slate-400 hover:text-white"
+                  >
+                    ← Voltar para formas de pagamento
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -3653,6 +3781,7 @@ export default function App() {
               {sortedFinancialStudents.map(st => {
                 const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                 const isWaiting = !fin.isDependent && st.paymentStatus === 'Aguardando aprovação';
+                const waitMethod = st.pendingPaymentMethod || 'Pix';
                 const plan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
 
                 return (
@@ -3679,7 +3808,7 @@ export default function App() {
                         )}
                         {isWaiting && (
                           <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold">
-                            Aguardando aprovação
+                            Aguardando aprovação • {waitMethod}
                           </span>
                         )}
                         {fin.isBlocked && (
@@ -3705,14 +3834,20 @@ export default function App() {
                       </span>
                     ) : st.paymentStatus === 'Em dia' ? (
                       <button
-                        onClick={() => saveStudent({ ...st, paymentStatus: 'Pendente', lastPaymentMethod: '' })}
+                        onClick={() => saveStudent({ ...st, paymentStatus: 'Pendente', pendingPaymentMethod: '', lastPaymentMethod: '' })}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold shrink-0"
                       >
                         Em dia ✓
                       </button>
                     ) : isWaiting ? (
                       <button
-                        onClick={() => saveStudent({ ...st, paymentStatus: 'Em dia', status: 'Ativo', lastPaymentMethod: 'Pix' })}
+                        onClick={() => saveStudent({
+                          ...st,
+                          paymentStatus: 'Em dia',
+                          status: 'Ativo',
+                          lastPaymentMethod: waitMethod,
+                          pendingPaymentMethod: ''
+                        })}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shrink-0"
                       >
                         Aprovar Pagamento
@@ -4643,7 +4778,13 @@ export default function App() {
                 <button
                   key={method}
                   onClick={() => {
-                    saveStudent({ ...manualPayStudent, paymentStatus: 'Em dia', status: 'Ativo', lastPaymentMethod: method });
+                    saveStudent({
+                      ...manualPayStudent,
+                      paymentStatus: 'Em dia',
+                      status: 'Ativo',
+                      lastPaymentMethod: method,
+                      pendingPaymentMethod: ''
+                    });
                     setManualPayStudent(null);
                   }}
                   className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
