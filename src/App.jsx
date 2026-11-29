@@ -47,7 +47,7 @@ function generateUniqueId(prefix = 'id') {
 }
 
 // =========================================================================
-// CÁLCULO PROPORCIONAL ATÉ O PRÓXIMO DIA DE VENCIMENTO (BASE 30 DIAS)
+// CÁLCULO PROPORCIONAL CONTÍNUO ATÉ O PRÓXIMO DIA DE VENCIMENTO (BASE 30 DIAS)
 // =========================================================================
 function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
   const baseFee = Number(monthlyFee || 0);
@@ -61,9 +61,8 @@ function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
   let targetYear = start.getFullYear();
   let targetMonth = start.getMonth();
   const daysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
-  const effectiveTargetDay = Math.min(targetDue, daysInTargetMonth);
+  let nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, daysInTargetMonth));
 
-  let nextDue = new Date(targetYear, targetMonth, effectiveTargetDay);
   if (nextDue <= start) {
     targetMonth += 1;
     if (targetMonth > 11) {
@@ -75,13 +74,12 @@ function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
   }
 
   const diffDays = Math.max(1, Math.round((nextDue.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-  const isProportional = diffDays < 28;
-  const amount = isProportional ? Math.max(1, Math.round((baseFee * diffDays) / 30)) : baseFee;
+  const amount = Math.max(1, Math.round((baseFee * diffDays) / 30));
 
   return {
     amount,
     days: diffDays,
-    isProportional,
+    isProportional: true,
     nextDueDateStr: nextDue.toLocaleDateString('pt-BR')
   };
 }
@@ -2720,12 +2718,12 @@ export default function App() {
                   {fin.isDependent
                     ? 'R$ 0,00 (Incluso no Plano)'
                     : fin.isProportional && fin.paymentStatus !== 'Em dia'
-                    ? `R$ ${fin.chargeAmount},00 (Proporcional ${fin.chargeDays}d)`
+                    ? `R$ ${fin.chargeAmount},00 (Prop. ${fin.chargeDays}d)`
                     : `R$ ${st.fee},00`}
                 </div>
                 {!fin.isDependent && fin.isProportional && fin.paymentStatus !== 'Em dia' && (
                   <div className="text-[11px] text-amber-300">
-                    Cheio: R$ {st.fee},00 • Venc. em {fin.nextDueDateStr}
+                    Cheio: R$ {st.fee},00 • Próx. venc.: {fin.nextDueDateStr}
                   </div>
                 )}
                 {familyPlan && (
@@ -2936,7 +2934,7 @@ export default function App() {
                 <div className="text-slate-400">
                   Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong>
                   {fin.isProportional && (
-                    <span className="text-amber-300"> ({fin.chargeDays} dias até {fin.nextDueDateStr})</span>
+                    <span className="text-amber-300"> ({fin.chargeDays}d até {fin.nextDueDateStr})</span>
                   )}
                 </div>
                 {payModalStep === 'pix' && (
@@ -3372,7 +3370,10 @@ export default function App() {
     .reduce((acc, s) => acc + Number(s.fee || 0), 0);
   const pendingRevenue = students
     .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus !== 'Em dia')
-    .reduce((acc, s) => acc + Number(s.chargeAmount ?? s.fee ?? 0), 0);
+    .reduce((acc, s) => {
+      const finItem = getEffectiveFinancialState(s, students, config.dueToleranceDays);
+      return acc + Number(finItem.chargeAmount ?? s.fee ?? 0);
+    }, 0);
   const awaitingApprovalCount = students.filter(
     s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Aguardando aprovação'
   ).length;
@@ -4504,7 +4505,7 @@ export default function App() {
                         {fin.isDependent
                           ? `R$ 0,00 • Espelha o status de ${fin.titular.name}`
                           : fin.isProportional && fin.paymentStatus !== 'Em dia'
-                          ? `Prop. R$ ${fin.chargeAmount},00 (${fin.chargeDays}d • cheio R$ ${st.fee},00) ${plan ? `• ${plan.name}` : ''} • Venc. dia ${st.dueDay}`
+                          ? `Prop. R$ ${fin.chargeAmount},00 (${fin.chargeDays}d até ${fin.nextDueDateStr} • cheio R$ ${st.fee},00) ${plan ? `• ${plan.name}` : ''}`
                           : `R$ ${st.fee},00 ${plan ? `(${plan.name})` : ''} • Venc. dia ${st.dueDay} ${st.lastPaymentMethod ? `• Pago via ${st.lastPaymentMethod}` : ''}`}
                       </div>
                       {st.familyRole === 'titular' && st.familyMembersNote && (
