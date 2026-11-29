@@ -17,7 +17,7 @@ const SCHEDULES_CLOUD_ID = '__krya_schedules__';
 const CONFIG_CLOUD_ID = '__krya_config__';
 
 // =========================================================================
-// LEITURA SEGURA DO LOCALSTORAGE (EVITA TELA BRANCA SE CORROMPER)
+// LEITURA SEGURA DO LOCALSTORAGE E NORMALIZAÇÃO DE BUSCA
 // =========================================================================
 function safeReadStorage(key, fallback) {
   try {
@@ -28,6 +28,14 @@ function safeReadStorage(key, fallback) {
   } catch {
     return fallback;
   }
+}
+
+function normalizeSearchText(str = '') {
+  return String(str)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 function generateUniqueId(prefix = 'id') {
@@ -182,7 +190,6 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
   const dueDay = Number(ref.dueDay || 5);
   const dueLimit = dueDay + Number(toleranceDays || 0);
 
-  // Se o vencimento + tolerância já passou no mês atual e não está "Em dia", está em atraso
   const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
   const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue;
 
@@ -237,7 +244,7 @@ function buildPreRegLink(pr) {
   if (pr.name) params.set('n', pr.name);
   if (pr.phone) params.set('p', pr.phone);
   if (pr.email) params.set('e', pr.email);
-  return `${window.location.origin}/?${params.toString()}`;
+  return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
 }
 
 function getInitialUrlPreReg() {
@@ -410,6 +417,17 @@ function getAvailableBelts(category, birthDateStr, age) {
 function needsBlueBeltTransition(student) {
   if (!student || student.category === 'Adultos (16+)') return false;
   return getGraduationYearAge(student.birthDate, student.age) >= 16;
+}
+
+function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin') {
+  const prevHistory = Array.isArray(student.attendanceHistory) ? student.attendanceHistory : [];
+  const entry = {
+    id: generateUniqueId('att'),
+    date: new Date().toLocaleDateString('pt-BR'),
+    label: label || student.pendingCheckin?.label || 'Aula Confirmada',
+    confirmedBy
+  };
+  return [entry, ...prevHistory].slice(0, 60);
 }
 
 function compressImage(file) {
@@ -587,8 +605,10 @@ const INITIAL_STUDENTS = [
     familyRole: 'individual',
     familyPlanId: '',
     familyTitularId: '',
+    familyMembersNote: '',
     familyRequest: null,
     pendingCheckin: null,
+    attendanceHistory: [],
     photo: ''
   },
   {
@@ -618,8 +638,10 @@ const INITIAL_STUDENTS = [
     familyRole: 'individual',
     familyPlanId: '',
     familyTitularId: '',
+    familyMembersNote: '',
     familyRequest: null,
     pendingCheckin: null,
+    attendanceHistory: [],
     photo: ''
   },
   {
@@ -649,8 +671,10 @@ const INITIAL_STUDENTS = [
     familyRole: 'individual',
     familyPlanId: '',
     familyTitularId: '',
+    familyMembersNote: '',
     familyRequest: null,
     pendingCheckin: null,
+    attendanceHistory: [],
     photo: ''
   },
   {
@@ -680,8 +704,10 @@ const INITIAL_STUDENTS = [
     familyRole: 'individual',
     familyPlanId: '',
     familyTitularId: '',
+    familyMembersNote: '',
     familyRequest: null,
     pendingCheckin: null,
+    attendanceHistory: [],
     photo: ''
   }
 ];
@@ -833,6 +859,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('alunos');
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [search, setSearch] = useState('');
+  const [financeFilter, setFinanceFilter] = useState('todos');
 
   // ESTADOS DE RECUPERAÇÃO DE SENHA (COM CONFIRMAÇÃO DE NASCIMENTO OU FINAL DO WHATSAPP)
   const [showForgotModal, setShowForgotModal] = useState(false);
@@ -1236,6 +1263,10 @@ export default function App() {
               familyRole: 'individual',
               familyTitularId: '',
               familyPlanId: '',
+              familyMembersNote: '',
+              paymentStatus: 'Pendente',
+              paidCompetence: '',
+              pendingPaymentMethod: '',
               fee: s.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee
             };
           }
@@ -1254,6 +1285,10 @@ export default function App() {
           familyRole: 'individual',
           familyTitularId: '',
           familyPlanId: '',
+          familyMembersNote: '',
+          paymentStatus: 'Pendente',
+          paidCompetence: '',
+          pendingPaymentMethod: '',
           fee: dep.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee
         };
         await supabase.from('krya_students').upsert({ id: updatedDep.id, data: updatedDep });
@@ -1352,8 +1387,10 @@ export default function App() {
       familyRole: 'individual',
       familyPlanId: '',
       familyTitularId: '',
+      familyMembersNote: '',
       familyRequest: null,
       pendingCheckin: null,
+      attendanceHistory: [],
       photo: ''
     };
 
@@ -1380,7 +1417,6 @@ export default function App() {
       setRole('master'); setActiveTab('alunos'); setSelectedFolder(null); return;
     }
 
-    // VERIFICA PROFESSORES E ADMINISTRADORES CADASTRADOS PELO MASTER
     const foundStaff = professors.find(
       p => p.login && p.login.toLowerCase() === user.toLowerCase() && p.password === pass
     );
@@ -1541,10 +1577,12 @@ export default function App() {
         familyRole: 'individual',
         familyPlanId: '',
         familyTitularId: '',
+        familyMembersNote: '',
         familyRequest: compWantFamily
           ? { planId: compFamilyPlanId, membersText: compFamilyMembers.trim(), status: 'pending' }
           : null,
         pendingCheckin: null,
+        attendanceHistory: [],
         termsAccepted: true,
         termsAcceptedAt: acceptedAt,
         termsAcceptedBy: acceptedBy,
@@ -1623,6 +1661,8 @@ export default function App() {
     () => allPendingCheckinStudents.filter(s => s.pendingCheckin?.scheduleId === activeStaffSchedule?.id),
     [allPendingCheckinStudents, activeStaffSchedule]
   );
+
+  const searchNorm = normalizeSearchText(search);
 
   // COMPONENTE DO BANNER DE ANIVERSARIANTES (MASTER, ADMIN E PROFESSOR)
   const renderBirthdayBanner = (showUpcoming = false) => {
@@ -2311,6 +2351,7 @@ export default function App() {
 
     const activeCheckin = st.pendingCheckin || null;
     const selectedSched = schedules.find(sc => sc.id === studentSelectedScheduleId) || schedules[0];
+    const recentAttendance = Array.isArray(st.attendanceHistory) ? st.attendanceHistory.slice(0, 5) : [];
 
     const familyPlan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
     const isAwaitingApproval = fin.paymentStatus === 'Aguardando aprovação';
@@ -2452,6 +2493,18 @@ export default function App() {
                 <span className={st.monthsInBelt >= 6 ? 'text-emerald-400 font-bold' : 'text-amber-300 font-semibold'}>
                   {st.monthsInBelt} / 6 meses
                 </span>
+              </div>
+            )}
+
+            {recentAttendance.length > 0 && (
+              <div className="mt-3 pt-3 border-t border-slate-800 text-left space-y-1.5">
+                <div className="text-[11px] font-bold text-slate-400 uppercase">Últimas presenças confirmadas</div>
+                {recentAttendance.map(att => (
+                  <div key={att.id} className="text-[11px] text-slate-300 bg-slate-950/80 rounded-lg px-2.5 py-1.5 flex justify-between gap-2">
+                    <span className="truncate">{att.label}</span>
+                    <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -2958,6 +3011,8 @@ export default function App() {
   // CELULAR DO PROFESSOR
   // =========================================================================
   if (role === 'prof') {
+    const profLabel = currentProfessor?.name || 'Professor';
+
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
         <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
@@ -3034,6 +3089,7 @@ export default function App() {
                         onClick={() => saveStudent({
                           ...st,
                           classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                          attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, profLabel),
                           pendingCheckin: null
                         })}
                         className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
@@ -3067,7 +3123,7 @@ export default function App() {
 
           <div className="space-y-3">
             {students
-              .filter(s => s.name.toLowerCase().includes(search.toLowerCase()))
+              .filter(s => normalizeSearchText(s.name).includes(searchNorm))
               .map(st => {
                 const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
                 const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
@@ -3110,7 +3166,11 @@ export default function App() {
                         </div>
                       </div>
                       <button
-                        onClick={() => saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1 })}
+                        onClick={() => saveStudent({
+                          ...st,
+                          classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                          attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, profLabel)
+                        })}
                         className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
                       >
                         +1 Aula
@@ -3184,6 +3244,7 @@ export default function App() {
   const isMaster = role === 'master';
   const visibleStaff = isMaster ? professors : onlyProfessors;
   const currentCompetence = getCurrentCompetence();
+  const staffActorLabel = currentProfessor?.name || (isMaster ? 'Master' : 'Admin');
 
   const totalRevenue = students
     .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Em dia')
@@ -3196,14 +3257,22 @@ export default function App() {
   ).length;
   const familyRequests = students.filter(s => s.familyRequest?.status === 'pending');
 
-  const sortedFinancialStudents = [...students].sort((a, b) => {
-    if (a.familyRole === 'dependente' && b.familyRole !== 'dependente') return 1;
-    if (b.familyRole === 'dependente' && a.familyRole !== 'dependente') return -1;
-    const statusA = getEffectiveFinancialState(a, students, config.dueToleranceDays).paymentStatus;
-    const statusB = getEffectiveFinancialState(b, students, config.dueToleranceDays).paymentStatus;
-    const order = { 'Aguardando aprovação': 0, 'Pendente': 1, 'Em dia': 2 };
-    return (order[statusA] ?? 1) - (order[statusB] ?? 1);
-  });
+  const sortedFinancialStudents = [...students]
+    .filter(s => {
+      const stStatus = getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus;
+      if (financeFilter === 'aguardando') return s.familyRole !== 'dependente' && stStatus === 'Aguardando aprovação';
+      if (financeFilter === 'pendente') return s.familyRole !== 'dependente' && stStatus === 'Pendente';
+      if (financeFilter === 'em_dia') return stStatus === 'Em dia';
+      return true;
+    })
+    .sort((a, b) => {
+      if (a.familyRole === 'dependente' && b.familyRole !== 'dependente') return 1;
+      if (b.familyRole === 'dependente' && a.familyRole !== 'dependente') return -1;
+      const statusA = getEffectiveFinancialState(a, students, config.dueToleranceDays).paymentStatus;
+      const statusB = getEffectiveFinancialState(b, students, config.dueToleranceDays).paymentStatus;
+      const order = { 'Aguardando aprovação': 0, 'Pendente': 1, 'Em dia': 2 };
+      return (order[statusA] ?? 1) - (order[statusB] ?? 1);
+    });
 
   const adultStudents = students.filter(s => s.category === 'Adultos (16+)');
   const kidsStudents = students.filter(s => isKidsOrJuvenilCategory(s.category));
@@ -3375,6 +3444,7 @@ export default function App() {
                           onClick={() => saveStudent({
                             ...st,
                             classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                            attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, staffActorLabel),
                             pendingCheckin: null
                           })}
                           className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
@@ -3587,7 +3657,7 @@ export default function App() {
 
                     <div className="grid sm:grid-cols-2 gap-3">
                       {visibleStaff
-                        .filter(p => p.name.toLowerCase().includes(search.toLowerCase()))
+                        .filter(p => normalizeSearchText(p.name).includes(searchNorm))
                         .map(prof => {
                           const isStaffAdmin = prof.role === 'admin';
                           return (
@@ -3785,7 +3855,10 @@ export default function App() {
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-3">
                     {(currentFolderObj?.items || [])
-                      .filter(s => s.name.toLowerCase().includes(search.toLowerCase()) || s.code.toLowerCase().includes(search.toLowerCase()))
+                      .filter(s =>
+                        normalizeSearchText(s.name).includes(searchNorm) ||
+                        normalizeSearchText(s.code).includes(searchNorm)
+                      )
                       .map(st => {
                         const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
                         const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
@@ -3897,7 +3970,11 @@ export default function App() {
                                   WhatsApp
                                 </a>
                                 <button
-                                  onClick={() => saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1 })}
+                                  onClick={() => saveStudent({
+                                    ...st,
+                                    classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                                    attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, staffActorLabel)
+                                  })}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
                                 >
                                   +Aula
@@ -4037,8 +4114,8 @@ export default function App() {
 
             {students
               .filter(s =>
-                s.name.toLowerCase().includes(search.toLowerCase()) ||
-                s.code.toLowerCase().includes(search.toLowerCase())
+                normalizeSearchText(s.name).includes(searchNorm) ||
+                normalizeSearchText(s.code).includes(searchNorm)
               )
               .map(st => {
                 const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
@@ -4149,6 +4226,29 @@ export default function App() {
               </div>
             </div>
 
+            {/* FILTROS RÁPIDOS DE STATUS FINANCEIRO */}
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {[
+                { id: 'todos', label: 'Todos' },
+                { id: 'aguardando', label: 'Aguardando aprovação' },
+                { id: 'pendente', label: 'Pendentes' },
+                { id: 'em_dia', label: 'Em dia' }
+              ].map(f => (
+                <button
+                  type="button"
+                  key={f.id}
+                  onClick={() => setFinanceFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition ${
+                    financeFilter === f.id
+                      ? 'bg-slate-200 text-slate-950'
+                      : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
             {/* SOLICITAÇÕES DE PLANO FAMILIAR PENDENTES */}
             {familyRequests.length > 0 && (
               <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-4 space-y-3">
@@ -4157,6 +4257,7 @@ export default function App() {
                 </div>
                 {familyRequests.map(st => {
                   const reqPlan = getFamilyPlanById(st.familyRequest?.planId);
+                  const membersNote = st.familyRequest?.membersText || '';
                   return (
                     <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
                       <div>
@@ -4164,9 +4265,9 @@ export default function App() {
                         <div className="text-xs text-amber-300">
                           Combo: {reqPlan?.name} — R$ {reqPlan?.fee},00
                         </div>
-                        {st.familyRequest?.membersText && (
+                        {membersNote && (
                           <div className="text-xs text-slate-400">
-                            Familiares informados: {st.familyRequest.membersText}
+                            Familiares informados: {membersNote}
                           </div>
                         )}
                       </div>
@@ -4177,7 +4278,9 @@ export default function App() {
                             familyRole: 'titular',
                             familyPlanId: reqPlan?.id || '1a_1k',
                             familyTitularId: '',
+                            familyMembersNote: membersNote,
                             fee: reqPlan?.fee || st.fee,
+                            paidCompetence: st.paymentStatus === 'Em dia' ? (st.paidCompetence || currentCompetence) : st.paidCompetence,
                             familyRequest: null
                           })}
                           className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
@@ -4187,7 +4290,13 @@ export default function App() {
                         {isMaster && (
                           <button
                             onClick={() => {
-                              setEditingStudent({ ...st, familyRole: 'dependente', fee: 0, familyRequest: null });
+                              setEditingStudent({
+                                ...st,
+                                familyRole: 'dependente',
+                                familyMembersNote: membersNote,
+                                fee: 0,
+                                familyRequest: null
+                              });
                               setConfirmDelete(false);
                             }}
                             className="px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 text-xs font-bold"
@@ -4253,6 +4362,11 @@ export default function App() {
                           ? `R$ 0,00 • Espelha o status de ${fin.titular.name}`
                           : `R$ ${st.fee},00 ${plan ? `(${plan.name})` : ''} • Venc. dia ${st.dueDay} ${st.lastPaymentMethod ? `• Pago via ${st.lastPaymentMethod}` : ''}`}
                       </div>
+                      {st.familyRole === 'titular' && st.familyMembersNote && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">
+                          Familiares: {st.familyMembersNote}
+                        </div>
+                      )}
                     </div>
 
                     {fin.isDependent ? (
@@ -4301,6 +4415,11 @@ export default function App() {
                   </div>
                 );
               })}
+              {sortedFinancialStudents.length === 0 && (
+                <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
+                  Nenhum registro encontrado neste filtro.
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -4613,6 +4732,16 @@ export default function App() {
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              const validTitular =
+                editingStudent.familyRole === 'dependente' && editingStudent.familyTitularId
+                  ? students.find(s => s.id === editingStudent.familyTitularId && s.id !== editingStudent.id)
+                  : null;
+
+              if (editingStudent.familyRole === 'dependente' && !validTitular) {
+                notifySyncError('Selecione um titular válido para o dependente antes de salvar.');
+                return;
+              }
+
               const nextPaidComp =
                 editingStudent.paymentStatus === 'Em dia'
                   ? (editingStudent.paidCompetence || currentCompetence)
@@ -4741,27 +4870,39 @@ export default function App() {
                 </div>
 
                 {editingStudent.familyRole === 'titular' && (
-                  <div>
-                    <label className="text-slate-400 block mb-1">Combo Familiar</label>
-                    <select
-                      value={editingStudent.familyPlanId || '1a_1k'}
-                      onChange={(e) => {
-                        const plan = getFamilyPlanById(e.target.value);
-                        setEditingStudent({
-                          ...editingStudent,
-                          familyPlanId: e.target.value,
-                          fee: plan ? plan.fee : editingStudent.fee
-                        });
-                      }}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                    >
-                      {FAMILY_PLANS.map(p => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} — R$ {p.fee},00
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <>
+                    <div>
+                      <label className="text-slate-400 block mb-1">Combo Familiar</label>
+                      <select
+                        value={editingStudent.familyPlanId || '1a_1k'}
+                        onChange={(e) => {
+                          const plan = getFamilyPlanById(e.target.value);
+                          setEditingStudent({
+                            ...editingStudent,
+                            familyPlanId: e.target.value,
+                            fee: plan ? plan.fee : editingStudent.fee
+                          });
+                        }}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                      >
+                        {FAMILY_PLANS.map(p => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — R$ {p.fee},00
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-slate-400 block mb-1">Observação de Familiares</label>
+                      <input
+                        type="text"
+                        placeholder="Ex.: Gabriela e Heitor"
+                        value={editingStudent.familyMembersNote || ''}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, familyMembersNote: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </>
                 )}
 
                 {editingStudent.familyRole === 'dependente' && (
@@ -4956,6 +5097,20 @@ export default function App() {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
+
+              {Array.isArray(editingStudent.attendanceHistory) && editingStudent.attendanceHistory.length > 0 && (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5">
+                  <div className="font-bold text-slate-300">Histórico de Presenças ({editingStudent.attendanceHistory.length})</div>
+                  <div className="max-h-28 overflow-y-auto space-y-1">
+                    {editingStudent.attendanceHistory.slice(0, 10).map(att => (
+                      <div key={att.id} className="text-[11px] text-slate-400 flex justify-between gap-2">
+                        <span className="truncate">{att.label}</span>
+                        <span className="font-mono text-emerald-400 shrink-0">{att.date}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="pt-2 space-y-2">
