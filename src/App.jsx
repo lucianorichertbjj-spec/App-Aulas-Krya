@@ -4344,25 +4344,34 @@ export default function App() {
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-bold text-white truncate flex items-center gap-2">
-                          <span className="truncate">{st.name}</span>
-                          {isBirthdayToday(st.birthDate) && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold shrink-0">
-                              🎂 Hoje
-                            </span>
-                          )}
-                          {fin.isBlocked && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold shrink-0">
-                              Inativo
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-slate-400 truncate">
-                          {st.phone} • {st.email}
-                        </div>
-                        <div className="text-[11px] font-mono text-amber-300 mt-1">
-                          Login: {st.code} • Senha: {st.password}
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        {st.photo ? (
+                          <img src={st.photo} alt={st.name} className="w-11 h-11 rounded-full object-cover border border-amber-500/30 shrink-0" />
+                        ) : (
+                          <div className="w-11 h-11 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-amber-400 shrink-0">
+                            {(st.name || 'A')[0]}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-white truncate flex items-center gap-2">
+                            <span className="truncate">{st.name}</span>
+                            {isBirthdayToday(st.birthDate) && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold shrink-0">
+                                🎂 Hoje
+                              </span>
+                            )}
+                            {fin.isBlocked && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold shrink-0">
+                                Inativo
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-400 truncate">
+                            {st.phone} • {st.email}
+                          </div>
+                          <div className="text-[11px] font-mono text-amber-300 mt-1">
+                            Login: {st.code} • Senha: {st.password}
+                          </div>
                         </div>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
@@ -4545,42 +4554,51 @@ export default function App() {
                         : 'bg-slate-900 border-slate-800'
                     }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-sm text-white flex items-center gap-2 flex-wrap">
-                        {st.name}
-                        {st.familyRole === 'titular' && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">
-                            Titular Família
-                          </span>
-                        )}
-                        {fin.isDependent && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold">
-                            Dependente de {fin.titular.name}
-                          </span>
-                        )}
-                        {isWaiting && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold">
-                            Aguardando aprovação • {waitMethod}
-                          </span>
-                        )}
-                        {fin.isBlocked && (
-                          <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold">
-                            Inativo
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        {fin.isDependent
-                          ? `R$ 0,00 • Espelha o status de ${fin.titular.name}`
-                          : fin.isProportional && fin.paymentStatus !== 'Em dia'
-                          ? `Prop. R$ ${fin.chargeAmount},00 (${fin.chargeDays}d até ${fin.nextDueDateStr} • cheio R$ ${st.fee},00) ${plan ? `• ${plan.name}` : ''}`
-                          : `R$ ${st.fee},00 ${plan ? `(${plan.name})` : ''} • Venc. dia ${st.dueDay} ${st.lastPaymentMethod ? `• Pago via ${st.lastPaymentMethod}` : ''}`}
-                      </div>
-                      {st.familyRole === 'titular' && st.familyMembersNote && (
-                        <div className="text-[11px] text-slate-400 mt-0.5">
-                          Familiares: {st.familyMembersNote}
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      {st.photo ? (
+                        <img src={st.photo} alt={st.name} className="w-10 h-10 rounded-full object-cover border border-amber-500/30 shrink-0" />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-bold text-amber-400 shrink-0">
+                          {(st.name || 'A')[0]}
                         </div>
                       )}
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-sm text-white flex items-center gap-2 flex-wrap">
+                          <span className="truncate">{st.name}</span>
+                          {st.familyRole === 'titular' && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold">
+                              Titular Família
+                            </span>
+                          )}
+                          {fin.isDependent && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-bold">
+                              Dependente de {fin.titular.name}
+                            </span>
+                          )}
+                          {isWaiting && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold">
+                              Aguardando aprovação • {waitMethod}
+                            </span>
+                          )}
+                          {fin.isBlocked && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold">
+                              Inativo
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-400">
+                          {fin.isDependent
+                            ? `R$ 0,00 • Espelha o status de ${fin.titular.name}`
+                            : fin.isProportional && fin.paymentStatus !== 'Em dia'
+                            ? `Prop. R$ ${fin.chargeAmount},00 (${fin.chargeDays}d até ${fin.nextDueDateStr} • cheio R$ ${st.fee},00) ${plan ? `• ${plan.name}` : ''}`
+                            : `R$ ${st.fee},00 ${plan ? `(${plan.name})` : ''} • Venc. dia ${st.dueDay} ${st.lastPaymentMethod ? `• Pago via ${st.lastPaymentMethod}` : ''}`}
+                        </div>
+                        {st.familyRole === 'titular' && st.familyMembersNote && (
+                          <div className="text-[11px] text-slate-400 mt-0.5">
+                            Familiares: {st.familyMembersNote}
+                          </div>
+                        )}
+                      </div>
                     </div>
 
                     {fin.isDependent ? (
