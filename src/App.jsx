@@ -986,6 +986,7 @@ export default function App() {
   const [newProfRole, setNewProfRole] = useState('prof');
   const [newProfBelt, setNewProfBelt] = useState('preta');
   const [newProfDegrees, setNewProfDegrees] = useState(0);
+  const [newProfPhoto, setNewProfPhoto] = useState('');
   const [lastCreatedProf, setLastCreatedProf] = useState(null);
 
   useEffect(() => {
@@ -1303,7 +1304,7 @@ export default function App() {
       ? {
           ...existing,
           ...st,
-          photo: st.photo || existing.photo || '',
+          photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
           pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
           attendanceHistory:
             Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
@@ -1376,14 +1377,23 @@ export default function App() {
   };
 
   const saveProfessor = async (prof) => {
+    const existing = professors.find(x => x.id === prof.id);
+    const mergedProf = existing
+      ? {
+          ...existing,
+          ...prof,
+          photo: prof.photo !== undefined ? prof.photo : (existing.photo || '')
+        }
+      : { ...prof, photo: prof.photo || '' };
+
     setProfessors(prev => {
-      const exists = prev.some(x => x.id === prof.id);
-      return exists ? prev.map(x => x.id === prof.id ? prof : x) : [...prev, prof];
+      const exists = prev.some(x => x.id === mergedProf.id);
+      return exists ? prev.map(x => x.id === mergedProf.id ? mergedProf : x) : [...prev, mergedProf];
     });
     if (supabase) {
-      const { error } = await supabase.from('krya_professors').upsert({ id: prof.id, data: prof });
+      const { error } = await supabase.from('krya_professors').upsert({ id: mergedProf.id, data: mergedProf });
       if (error) {
-        const { error: fallbackError } = await supabase.from('krya_professors').upsert(prof);
+        const { error: fallbackError } = await supabase.from('krya_professors').upsert(mergedProf);
         if (fallbackError) {
           notifySyncError('Erro ao sincronizar equipe com o Supabase.');
         }
@@ -3797,7 +3807,7 @@ export default function App() {
                               key={prof.id}
                               onClick={() => {
                                 if (isMaster) {
-                                  setEditingProf({ ...prof, role: prof.role || 'prof' });
+                                  setEditingProf({ ...prof, role: prof.role || 'prof', photo: prof.photo || '' });
                                   setConfirmDelete(false);
                                 }
                               }}
@@ -3815,7 +3825,10 @@ export default function App() {
                                     </div>
                                   )}
                                   {isMaster && (
-                                    <label className="absolute -bottom-1 -right-1 bg-amber-500 text-slate-950 p-1.5 rounded-full cursor-pointer">
+                                    <label
+                                      title="Adicionar ou alterar foto"
+                                      className="absolute -bottom-1 -right-1 bg-amber-500 text-slate-950 p-1.5 rounded-full cursor-pointer"
+                                    >
                                       <Camera className="w-3 h-3" />
                                       <input
                                         type="file"
@@ -3824,7 +3837,7 @@ export default function App() {
                                         onChange={async (e) => {
                                           if (e.target.files?.[0]) {
                                             const compressed = await compressImage(e.target.files[0]);
-                                            saveProfessor({ ...prof, photo: compressed });
+                                            await saveProfessor({ ...prof, photo: compressed });
                                           }
                                         }}
                                       />
@@ -3862,7 +3875,7 @@ export default function App() {
                                     title="Editar ou excluir"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      setEditingProf({ ...prof, role: prof.role || 'prof' });
+                                      setEditingProf({ ...prof, role: prof.role || 'prof', photo: prof.photo || '' });
                                       setConfirmDelete(false);
                                     }}
                                     className="p-2 rounded-xl bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-300 transition shrink-0"
@@ -3904,7 +3917,7 @@ export default function App() {
 
                     {isMaster && (
                       <form
-                        onSubmit={(e) => {
+                        onSubmit={async (e) => {
                           e.preventDefault();
                           if (!newProfName.trim()) return;
                           const { login, password } = generateStaffCredentials(newProfName.trim(), newProfRole);
@@ -3917,11 +3930,12 @@ export default function App() {
                             beltId: newProfRole === 'admin' ? 'preta' : newProfBelt,
                             degrees: newProfRole === 'admin' ? 0 : Number(newProfDegrees),
                             classes: newProfRole === 'admin' ? 'Administração & Recepção' : 'Adultos & Kids',
-                            photo: ''
+                            photo: newProfPhoto || ''
                           };
-                          saveProfessor(created);
+                          await saveProfessor(created);
                           setLastCreatedProf(created);
                           setNewProfName('');
+                          setNewProfPhoto('');
                         }}
                         className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
                       >
@@ -3977,6 +3991,39 @@ export default function App() {
                             />
                           </div>
                         )}
+                        <div className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 rounded-xl p-2.5">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {newProfPhoto ? (
+                              <img src={newProfPhoto} alt="Preview" className="w-10 h-10 rounded-full object-cover shrink-0" />
+                            ) : (
+                              <div className="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center text-amber-400 shrink-0">
+                                <Camera className="w-4 h-4" />
+                              </div>
+                            )}
+                            <label className="text-xs text-slate-300 cursor-pointer">
+                              <span className="text-amber-400 font-semibold">Escolher foto (opcional)</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={async (e) => {
+                                  if (e.target.files?.[0]) {
+                                    setNewProfPhoto(await compressImage(e.target.files[0]));
+                                  }
+                                }}
+                                className="block text-[11px] text-slate-400 mt-0.5"
+                              />
+                            </label>
+                          </div>
+                          {newProfPhoto && (
+                            <button
+                              type="button"
+                              onClick={() => setNewProfPhoto('')}
+                              className="text-xs text-red-400 hover:text-red-300 shrink-0"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
                         <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">
                           {newProfRole === 'admin'
                             ? 'Adicionar Administrador e Gerar Acesso'
@@ -5309,7 +5356,7 @@ export default function App() {
 
       {/* MODAL DE EDIÇÃO E EXCLUSÃO DE PROFESSOR / ADMINISTRADOR (MASTER) */}
       {editingProf && isMaster && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -5318,12 +5365,13 @@ export default function App() {
                 role: editingProf.role || 'prof',
                 login: (editingProf.login || '').trim().toUpperCase(),
                 password: (editingProf.password || '').trim(),
-                degrees: editingProf.role === 'admin' ? 0 : (Number(editingProf.degrees) || 0)
+                degrees: editingProf.role === 'admin' ? 0 : (Number(editingProf.degrees) || 0),
+                photo: editingProf.photo || ''
               });
               setEditingProf(null);
               setConfirmDelete(false);
             }}
-            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
@@ -5339,6 +5387,41 @@ export default function App() {
             </div>
 
             <div className="space-y-2.5 text-xs">
+              <div className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {editingProf.photo ? (
+                    <img src={editingProf.photo} alt={editingProf.name} className="w-12 h-12 rounded-full object-cover shrink-0" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400 shrink-0">
+                      {(editingProf.name || 'K')[0]}
+                    </div>
+                  )}
+                  <label className="cursor-pointer min-w-0">
+                    <span className="text-amber-400 font-bold block">Alterar foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        if (e.target.files?.[0]) {
+                          const compressed = await compressImage(e.target.files[0]);
+                          setEditingProf({ ...editingProf, photo: compressed });
+                        }
+                      }}
+                      className="block text-[11px] text-slate-400 mt-0.5 w-full"
+                    />
+                  </label>
+                </div>
+                {editingProf.photo && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingProf({ ...editingProf, photo: '' })}
+                    className="text-xs text-red-400 hover:text-red-300 shrink-0"
+                  >
+                    Remover
+                  </button>
+                )}
+              </div>
+
               <div>
                 <label className="text-slate-400 block mb-1">Cargo / Função</label>
                 <select
