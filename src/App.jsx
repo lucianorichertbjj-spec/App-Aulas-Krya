@@ -54,9 +54,44 @@ function getStaffRoleLabel(memberRole) {
   return 'Prof';
 }
 
+function isValidCpfInput(cpf = '') {
+  const digits = String(cpf).replace(/\D/g, '');
+  return digits.length === 11 && !/^(\d)\1{10}$/.test(digits);
+}
+
+function isValidRgInput(rg = '') {
+  const clean = String(rg).replace(/[^a-zA-Z0-9]/g, '');
+  return clean.length >= 5;
+}
+
 // =========================================================================
 // PRAZO DE 30 DIAS PARA ENVIO DO LAUDO MÉDICO (CONDIÇÃO ESPECIAL)
 // =========================================================================
+function parseAcceptedDateMs(student) {
+  if (student?.termsAcceptedIso) {
+    const isoMs = new Date(student.termsAcceptedIso).getTime();
+    if (!Number.isNaN(isoMs)) return isoMs;
+  }
+  if (student?.termsAcceptedAt) {
+    const ptMatch = String(student.termsAcceptedAt).match(
+      /^(\d{2})\/(\d{2})\/(\d{4})(?:,\s*(\d{2}):(\d{2})(?::(\d{2}))?)?/
+    );
+    if (ptMatch) {
+      const day = Number(ptMatch[1]);
+      const month = Number(ptMatch[2]) - 1;
+      const year = Number(ptMatch[3]);
+      const hour = Number(ptMatch[4] || 0);
+      const min = Number(ptMatch[5] || 0);
+      const sec = Number(ptMatch[6] || 0);
+      const dt = new Date(year, month, day, hour, min, sec).getTime();
+      if (!Number.isNaN(dt)) return dt;
+    }
+    const nativeMs = new Date(student.termsAcceptedAt).getTime();
+    if (!Number.isNaN(nativeMs)) return nativeMs;
+  }
+  return Date.now();
+}
+
 function getMedicalReportDeadlineMs(student) {
   if (!student?.hasSpecialCondition) return null;
   if (student.medicalReportDeadlineMs) return Number(student.medicalReportDeadlineMs);
@@ -64,11 +99,8 @@ function getMedicalReportDeadlineMs(student) {
     const parsed = new Date(student.medicalReportDeadlineAt).getTime();
     if (!Number.isNaN(parsed)) return parsed;
   }
-  const baseMs = student.termsAcceptedAt
-    ? new Date(student.termsAcceptedAt).getTime()
-    : Date.now();
-  const safeBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
-  return safeBase + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000;
+  const baseMs = parseAcceptedDateMs(student);
+  return baseMs + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000;
 }
 
 function getMedicalReportState(student, nowMs = Date.now()) {
@@ -1309,15 +1341,19 @@ export default function App() {
       description
     };
 
-    const nextLogs = [entry, ...auditLogs].slice(0, 300);
-    setAuditLogs(nextLogs);
-    try { localStorage.setItem('krya_audit_logs_v1', JSON.stringify(nextLogs)); } catch {}
+    let nextLogsForCloud = [];
+    setAuditLogs(prev => {
+      const updated = [entry, ...(Array.isArray(prev) ? prev : [])].slice(0, 300);
+      nextLogsForCloud = updated;
+      try { localStorage.setItem('krya_audit_logs_v1', JSON.stringify(updated)); } catch {}
+      return updated;
+    });
 
-    if (supabase) {
+    if (supabase && nextLogsForCloud.length > 0) {
       const payload = {
         id: AUDIT_LOGS_CLOUD_ID,
         isSystemConfig: true,
-        logs: nextLogs
+        logs: nextLogsForCloud
       };
       const { error } = await supabase.from('krya_professors').upsert({
         id: AUDIT_LOGS_CLOUD_ID,
@@ -1538,19 +1574,27 @@ export default function App() {
 
   const saveStudent = async (st, auditMeta = null) => {
     const existing = students.find(x => x.id === st.id);
+    const preservedDeadlineMs = st.hasSpecialCondition
+      ? (st.medicalReportDeadlineMs || existing?.medicalReportDeadlineMs || (parseAcceptedDateMs(st) + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000))
+      : null;
+
     const mergedStudent = existing
       ? {
           ...existing,
           ...st,
           photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
           medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
+          medicalReportDeadlineMs: preservedDeadlineMs,
           pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
           attendanceHistory:
             Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
               ? st.attendanceHistory
               : (existing.attendanceHistory || [])
         }
-      : st;
+      : {
+          ...st,
+          medicalReportDeadlineMs: preservedDeadlineMs
+        };
 
     setStudents(prev => {
       const exists = prev.some(x => x.id === mergedStudent.id);
@@ -1917,7 +1961,16 @@ export default function App() {
     const age = calculateAge(compBirth);
     if (age === null) return;
     const isMinor = age < 18;
-    if (isMinor && (!compGuardianName.trim() || !compGuardianCpf.trim() || !compGuardianRg.trim() || !compStudentConductAgreed)) {
+    if (
+      isMinor &&
+      (
+        !compGuardianName.trim() ||
+        !isValidCpfInput(compGuardianCpf) ||
+        !isValidRgInput(compGuardianRg) ||
+        !compGuardianPhone.trim() ||
+        !compStudentConductAgreed
+      )
+    ) {
       return;
     }
     if (compHasSpecialCondition && !compSpecialConditionDesc.trim()) {
@@ -1943,6 +1996,7 @@ export default function App() {
       const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
       const nowMs = Date.now();
       const acceptedAt = new Date(nowMs).toLocaleString('pt-BR');
+      const acceptedIso = new Date(nowMs).toISOString();
       const deadlineMs = compHasSpecialCondition
         ? nowMs + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000
         : null;
@@ -1993,6 +2047,7 @@ export default function App() {
         attendanceHistory: [],
         termsAccepted: true,
         termsAcceptedAt: acceptedAt,
+        termsAcceptedIso: acceptedIso,
         termsAcceptedBy: acceptedBy,
         photo: compPhoto
       };
@@ -2225,8 +2280,8 @@ export default function App() {
       compAcceptedTerms &&
       (!isMinor || (
         Boolean(compGuardianName.trim()) &&
-        Boolean(compGuardianCpf.trim()) &&
-        Boolean(compGuardianRg.trim()) &&
+        isValidCpfInput(compGuardianCpf) &&
+        isValidRgInput(compGuardianRg) &&
         Boolean(compGuardianPhone.trim()) &&
         compStudentConductAgreed
       )) &&
@@ -2470,6 +2525,9 @@ export default function App() {
                         onChange={(e) => setCompGuardianCpf(e.target.value)}
                         className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
                       />
+                      {compGuardianCpf.trim() && !isValidCpfInput(compGuardianCpf) && (
+                        <span className="text-[10px] text-red-400">Informe um CPF válido (11 dígitos)</span>
+                      )}
                     </div>
                     <div>
                       <label className="block text-xs text-slate-400 mb-1">RG do Responsável *</label>
@@ -2481,6 +2539,9 @@ export default function App() {
                         onChange={(e) => setCompGuardianRg(e.target.value)}
                         className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
                       />
+                      {compGuardianRg.trim() && !isValidRgInput(compGuardianRg) && (
+                        <span className="text-[10px] text-red-400">Informe um RG válido</span>
+                      )}
                     </div>
                   </div>
                   <div>
@@ -2975,8 +3036,8 @@ export default function App() {
         retroAcceptedTerms &&
         (!stIsMinor || (
           Boolean(retroGuardianName.trim()) &&
-          Boolean(retroGuardianCpf.trim()) &&
-          Boolean(retroGuardianRg.trim()) &&
+          isValidCpfInput(retroGuardianCpf) &&
+          isValidRgInput(retroGuardianRg) &&
           Boolean(retroGuardianPhone.trim()) &&
           retroStudentConductAgreed
         )) &&
@@ -3015,22 +3076,32 @@ export default function App() {
                   className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
                 />
                 <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="CPF do responsável *"
-                    value={retroGuardianCpf}
-                    onChange={(e) => setRetroGuardianCpf(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                  />
-                  <input
-                    type="text"
-                    required
-                    placeholder="RG do responsável *"
-                    value={retroGuardianRg}
-                    onChange={(e) => setRetroGuardianRg(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                  />
+                  <div>
+                    <input
+                      type="text"
+                      required
+                      placeholder="CPF do responsável *"
+                      value={retroGuardianCpf}
+                      onChange={(e) => setRetroGuardianCpf(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                    />
+                    {retroGuardianCpf.trim() && !isValidCpfInput(retroGuardianCpf) && (
+                      <span className="text-[10px] text-red-400">CPF inválido (11 dígitos)</span>
+                    )}
+                  </div>
+                  <div>
+                    <input
+                      type="text"
+                      required
+                      placeholder="RG do responsável *"
+                      value={retroGuardianRg}
+                      onChange={(e) => setRetroGuardianRg(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                    />
+                    {retroGuardianRg.trim() && !isValidRgInput(retroGuardianRg) && (
+                      <span className="text-[10px] text-red-400">RG inválido</span>
+                    )}
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -3164,6 +3235,7 @@ export default function App() {
                 try {
                   const nowMs = Date.now();
                   const acceptedAt = new Date(nowMs).toLocaleString('pt-BR');
+                  const acceptedIso = new Date(nowMs).toISOString();
                   const deadlineMs = retroHasSpecialCondition
                     ? nowMs + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000
                     : null;
@@ -3186,6 +3258,7 @@ export default function App() {
                       medicalReportDeadlineMs: deadlineMs,
                       termsAccepted: true,
                       termsAcceptedAt: acceptedAt,
+                      termsAcceptedIso: acceptedIso,
                       termsAcceptedBy: acceptedBy
                     },
                     {
@@ -3332,7 +3405,7 @@ export default function App() {
                   {isAwaitingApproval ? 'Aguardando confirmação do pagamento' : 'Acesso temporariamente suspenso'}
                 </strong>
                 {fin.isDependent
-                  ? `A mensalidade do Plano Familiar (Titular: ${fin.titular.name}) está ${isAwaitingApproval ? 'aguardando aprovação' : 'pendente'}. O check-in será liberado assim que o administrador da Krya BJJ aprovar o pagamento.`
+                  ? `A mensalidade do Plano Familiar (Titular: ${fin.titular.name}) está ${isAwaitingApproval ? 'aguardando aprovação' : 'pendente'}. O check-in será liberado assim que a administração confirmar o pagamento do titular.`
                   : isAwaitingApproval
                   ? `Pagamento via ${pendingMethod} informado. O check-in será liberado automaticamente assim que o administrador da Krya BJJ confirmar o recebimento.`
                   : 'Sua mensalidade está vencida ou pendente. Escolha a forma de pagamento abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
