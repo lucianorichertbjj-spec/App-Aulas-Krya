@@ -1576,46 +1576,51 @@ export default function App() {
   };
 
   const saveStudent = async (st, auditMeta = null) => {
-    const existing = students.find(x => x.id === st.id);
-    const preservedDeadlineMs = st.hasSpecialCondition
-      ? (st.medicalReportDeadlineMs || existing?.medicalReportDeadlineMs || (parseAcceptedDateMs(st) + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000))
-      : null;
-
-    const mergedStudent = existing
-      ? {
-          ...existing,
-          ...st,
-          photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
-          medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
-          medicalReportDeadlineMs: preservedDeadlineMs,
-          pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
-          attendanceHistory:
-            Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
-              ? st.attendanceHistory
-              : (existing.attendanceHistory || [])
-        }
-      : {
-          ...st,
-          medicalReportDeadlineMs: preservedDeadlineMs
-        };
+    let wasExisting = false;
+    let mergedStudent = st;
 
     setStudents(prev => {
+      const existing = prev.find(x => x.id === st.id);
+      wasExisting = Boolean(existing);
+      const preservedDeadlineMs = st.hasSpecialCondition
+        ? (st.medicalReportDeadlineMs || existing?.medicalReportDeadlineMs || (parseAcceptedDateMs(st) + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000))
+        : null;
+
+      mergedStudent = existing
+        ? {
+            ...existing,
+            ...st,
+            photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
+            medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
+            medicalReportDeadlineMs: preservedDeadlineMs,
+            pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
+            attendanceHistory:
+              Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
+                ? st.attendanceHistory
+                : (existing.attendanceHistory || [])
+          }
+        : {
+            ...st,
+            medicalReportDeadlineMs: preservedDeadlineMs
+          };
+
       const exists = prev.some(x => x.id === mergedStudent.id);
       return exists ? prev.map(x => x.id === mergedStudent.id ? mergedStudent : x) : [...prev, mergedStudent];
     });
+
     if (supabase) {
       const { error } = await supabase.from('krya_students').upsert({ id: mergedStudent.id, data: mergedStudent });
       if (error) {
         const { error: fallbackError } = await supabase.from('krya_students').upsert(mergedStudent);
         if (fallbackError) {
-          notifySyncError(`Erro ao sincronizar aluno (${mergedStudent.name}) com o Supabase.`);
+          notifySyncError(`Erro ao sincronizar aluno (${mergedStudent.name}): ${fallbackError.message || error.message}`);
         }
       }
     }
 
     if (auditMeta?.description) {
       await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
-    } else if (!existing) {
+    } else if (!wasExisting) {
       await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
     }
   };
