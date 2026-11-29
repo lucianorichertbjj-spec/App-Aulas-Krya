@@ -47,6 +47,46 @@ function generateUniqueId(prefix = 'id') {
 }
 
 // =========================================================================
+// CÁLCULO PROPORCIONAL ATÉ O PRÓXIMO DIA DE VENCIMENTO (BASE 30 DIAS)
+// =========================================================================
+function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
+  const baseFee = Number(monthlyFee || 0);
+  if (baseFee <= 0) {
+    return { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' };
+  }
+
+  const targetDue = Math.min(28, Math.max(1, Number(dueDay || 5)));
+  const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+
+  let targetYear = start.getFullYear();
+  let targetMonth = start.getMonth();
+  const daysInTargetMonth = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const effectiveTargetDay = Math.min(targetDue, daysInTargetMonth);
+
+  let nextDue = new Date(targetYear, targetMonth, effectiveTargetDay);
+  if (nextDue <= start) {
+    targetMonth += 1;
+    if (targetMonth > 11) {
+      targetMonth = 0;
+      targetYear += 1;
+    }
+    const nextMonthDays = new Date(targetYear, targetMonth + 1, 0).getDate();
+    nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, nextMonthDays));
+  }
+
+  const diffDays = Math.max(1, Math.round((nextDue.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+  const isProportional = diffDays < 28;
+  const amount = isProportional ? Math.max(1, Math.round((baseFee * diffDays) / 30)) : baseFee;
+
+  return {
+    amount,
+    days: diffDays,
+    isProportional,
+    nextDueDateStr: nextDue.toLocaleDateString('pt-BR')
+  };
+}
+
+// =========================================================================
 // VALIDAÇÃO SEGURA DO STATUS "USED" (EVITA BUG DE TEXTO "false" SER VERDADEIRO)
 // =========================================================================
 function isPreRegUsed(val) {
@@ -195,6 +235,10 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
   const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
   const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue;
 
+  const chargeInfo = isDependent
+    ? { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' }
+    : calculateProportionalFee(ref.fee, dueDay, now);
+
   return {
     isDependent,
     titular: ref,
@@ -202,6 +246,10 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
     pendingPaymentMethod: ref.pendingPaymentMethod || '',
     dueDay,
     fee: isDependent ? 0 : ref.fee,
+    chargeAmount: chargeInfo.amount,
+    chargeDays: chargeInfo.days,
+    isProportional: chargeInfo.isProportional,
+    nextDueDateStr: chargeInfo.nextDueDateStr,
     isBlocked,
     isOverdue
   };
@@ -464,11 +512,12 @@ function buildCredentialsWhatsAppLink(phone, name, code, password) {
   return `${prefix}${encodeURIComponent(msg)}`;
 }
 
-function buildReceiptWhatsAppLink(academyPhone, student) {
+function buildReceiptWhatsAppLink(academyPhone, student, amountOverride = null) {
   const digits = (academyPhone || '51995667443').replace(/\D/g, '');
   const plan = student.familyRole === 'titular' ? getFamilyPlanById(student.familyPlanId) : null;
   const planLine = plan ? `\nPlano Familiar: ${plan.name}` : '';
-  const msg = `Olá Krya BJJ! Segue o comprovante do pagamento Pix da mensalidade:\n\nAluno: ${student.name}\nCódigo: ${student.code}${planLine}\nValor: R$ ${student.fee},00`;
+  const finalAmount = amountOverride !== null && amountOverride !== undefined ? amountOverride : student.fee;
+  const msg = `Olá Krya BJJ! Segue o comprovante do pagamento Pix da mensalidade:\n\nAluno: ${student.name}\nCódigo: ${student.code}${planLine}\nValor: R$ ${finalAmount},00`;
   return `https://wa.me/55${digits}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -1837,6 +1886,7 @@ export default function App() {
     const previewAge = calculateAge(compBirth);
     const previewCat = getCategoryFromAge(previewAge, compBirth);
     const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
+    const previewProportional = calculateProportionalFee(previewFee, compDueDay);
     const isMinor = previewAge < 18;
 
     return (
@@ -2003,8 +2053,13 @@ export default function App() {
                 />
                 <div className="mt-1.5 flex justify-between text-xs bg-slate-800/70 px-3 py-1.5 rounded-lg">
                   <span className="text-amber-300 font-medium">{previewCat}</span>
-                  <span className="text-emerald-400 font-bold">Individual: R$ {previewFee},00</span>
+                  <span className="text-emerald-400 font-bold">Mensalidade: R$ {previewFee},00</span>
                 </div>
+                {previewProportional.isProportional && (
+                  <div className="mt-1 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg">
+                    Proporcional estimado ({previewProportional.days} dias até {previewProportional.nextDueDateStr}): <strong>R$ {previewProportional.amount},00</strong>
+                  </div>
+                )}
               </div>
 
               {isMinor && (
@@ -2406,7 +2461,7 @@ export default function App() {
       key: config.pixKey,
       name: config.pixBeneficiary,
       city: config.pixCity || 'PORTO ALEGRE',
-      amount: st.fee,
+      amount: fin.chargeAmount,
       txid: st.code
     });
 
@@ -2662,8 +2717,17 @@ export default function App() {
                     : `Mensalidade • Vencimento Dia ${st.dueDay}`}
                 </div>
                 <div className="text-lg font-black text-white">
-                  {fin.isDependent ? 'R$ 0,00 (Incluso no Plano)' : `R$ ${st.fee},00`}
+                  {fin.isDependent
+                    ? 'R$ 0,00 (Incluso no Plano)'
+                    : fin.isProportional && fin.paymentStatus !== 'Em dia'
+                    ? `R$ ${fin.chargeAmount},00 (Proporcional ${fin.chargeDays}d)`
+                    : `R$ ${st.fee},00`}
                 </div>
+                {!fin.isDependent && fin.isProportional && fin.paymentStatus !== 'Em dia' && (
+                  <div className="text-[11px] text-amber-300">
+                    Cheio: R$ {st.fee},00 • Venc. em {fin.nextDueDateStr}
+                  </div>
+                )}
                 {familyPlan && (
                   <div className="text-[11px] text-amber-300 font-semibold">{familyPlan.name}</div>
                 )}
@@ -2687,7 +2751,7 @@ export default function App() {
                       Pagamento via <strong>Pix</strong> está <strong>aguardando aprovação do administrador da Krya BJJ</strong>. Envie o comprovante no WhatsApp para agilizar:
                     </p>
                     <a
-                      href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
+                      href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
                       target="_blank"
                       rel="noreferrer"
                       className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
@@ -2733,7 +2797,7 @@ export default function App() {
                 }}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg"
               >
-                <DollarSign className="w-4 h-4" /> Aperte aqui para fazer o pagamento
+                <DollarSign className="w-4 h-4" /> Aperte aqui para fazer o pagamento (R$ {fin.chargeAmount},00)
               </button>
             )}
 
@@ -2870,7 +2934,10 @@ export default function App() {
 
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
                 <div className="text-slate-400">
-                  Valor da Mensalidade: <strong className="text-emerald-400 text-sm">R$ {st.fee},00</strong>
+                  Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong>
+                  {fin.isProportional && (
+                    <span className="text-amber-300"> ({fin.chargeDays} dias até {fin.nextDueDateStr})</span>
+                  )}
                 </div>
                 {payModalStep === 'pix' && (
                   <div className="text-slate-400">
@@ -2981,7 +3048,7 @@ export default function App() {
                   </button>
 
                   <a
-                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st)}
+                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
                     target="_blank"
                     rel="noreferrer"
                     onClick={() => {
@@ -3305,7 +3372,7 @@ export default function App() {
     .reduce((acc, s) => acc + Number(s.fee || 0), 0);
   const pendingRevenue = students
     .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus !== 'Em dia')
-    .reduce((acc, s) => acc + Number(s.fee || 0), 0);
+    .reduce((acc, s) => acc + Number(s.chargeAmount ?? s.fee ?? 0), 0);
   const awaitingApprovalCount = students.filter(
     s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Aguardando aprovação'
   ).length;
@@ -4436,6 +4503,8 @@ export default function App() {
                       <div className="text-xs text-slate-400">
                         {fin.isDependent
                           ? `R$ 0,00 • Espelha o status de ${fin.titular.name}`
+                          : fin.isProportional && fin.paymentStatus !== 'Em dia'
+                          ? `Prop. R$ ${fin.chargeAmount},00 (${fin.chargeDays}d • cheio R$ ${st.fee},00) ${plan ? `• ${plan.name}` : ''} • Venc. dia ${st.dueDay}`
                           : `R$ ${st.fee},00 ${plan ? `(${plan.name})` : ''} • Venc. dia ${st.dueDay} ${st.lastPaymentMethod ? `• Pago via ${st.lastPaymentMethod}` : ''}`}
                       </div>
                       {st.familyRole === 'titular' && st.familyMembersNote && (
@@ -5456,41 +5525,48 @@ export default function App() {
         </div>
       )}
 
-      {manualPayStudent && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
-            <h3 className="font-bold text-base">Confirmar Recebimento</h3>
-            <p className="text-xs text-slate-400">
-              Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {manualPayStudent.fee},00</strong>
-            </p>
-            <div className="space-y-2">
-              {['Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Inter)', 'Dinheiro'].map(method => (
-                <button
-                  key={method}
-                  onClick={() => {
-                    saveStudent({
-                      ...manualPayStudent,
-                      paymentStatus: 'Em dia',
-                      paidCompetence: currentCompetence,
-                      status: 'Ativo',
-                      lastPaymentMethod: method,
-                      pendingPaymentMethod: ''
-                    });
-                    setManualPayStudent(null);
-                  }}
-                  className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
-                >
-                  <span>{method}</span>
-                  <ChevronRight className="w-4 h-4 text-emerald-400" />
-                </button>
-              ))}
+      {manualPayStudent && (() => {
+        const payState = getEffectiveFinancialState(manualPayStudent, students, config.dueToleranceDays);
+        const payAmount = payState.chargeAmount ?? manualPayStudent.fee;
+        return (
+          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+            <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+              <h3 className="font-bold text-base">Confirmar Recebimento</h3>
+              <p className="text-xs text-slate-400">
+                Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong>
+                {payState.isProportional && (
+                  <span className="text-amber-300"> ({payState.chargeDays}d • cheio R$ {manualPayStudent.fee},00)</span>
+                )}
+              </p>
+              <div className="space-y-2">
+                {['Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Inter)', 'Dinheiro'].map(method => (
+                  <button
+                    key={method}
+                    onClick={() => {
+                      saveStudent({
+                        ...manualPayStudent,
+                        paymentStatus: 'Em dia',
+                        paidCompetence: currentCompetence,
+                        status: 'Ativo',
+                        lastPaymentMethod: method,
+                        pendingPaymentMethod: ''
+                      });
+                      setManualPayStudent(null);
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
+                  >
+                    <span>{method}</span>
+                    <ChevronRight className="w-4 h-4 text-emerald-400" />
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">
+                Cancelar
+              </button>
             </div>
-            <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">
-              Cancelar
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }
