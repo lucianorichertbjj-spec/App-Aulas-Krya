@@ -519,6 +519,27 @@ function buildReceiptWhatsAppLink(academyPhone, student, amountOverride = null) 
   return `https://wa.me/55${digits}?text=${encodeURIComponent(msg)}`;
 }
 
+function buildRenewalWhatsAppLink(student, fin) {
+  const firstName = (student.name || 'Atleta').split(' ')[0];
+  const isMinor = student.age < 18 && student.guardianName;
+  const greeting = isMinor
+    ? `Olá ${student.guardianName}! Passando para lembrar da renovação do plano de ${firstName} na Krya BJJ.`
+    : `Olá ${firstName}! Passando para lembrar da renovação do seu plano na Krya BJJ.`;
+  const plan = student.familyRole === 'titular' ? getFamilyPlanById(student.familyPlanId) : null;
+  const planLine = plan ? `\nPlano: ${plan.name}` : `\nCategoria: ${student.category}`;
+  const amount = fin?.chargeAmount ?? student.fee;
+  const amountLine = fin?.isProportional
+    ? `\nValor proporcional (${fin.chargeDays}d): R$ ${amount},00 (mensalidade cheia: R$ ${student.fee},00)`
+    : `\nValor da mensalidade: R$ ${amount},00`;
+  const dueLine = fin?.nextDueDateStr
+    ? `\nPróximo vencimento: ${fin.nextDueDateStr}`
+    : `\nDia de vencimento: todo dia ${student.dueDay}`;
+  const msg = `${greeting}${planLine}${amountLine}${dueLine}\n\nQualquer dúvida ou comprovante, estamos à disposição. Oss! 🖤💛`;
+  const digits = (student.phone || '').replace(/\D/g, '');
+  const prefix = digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text=';
+  return `${prefix}${encodeURIComponent(msg)}`;
+}
+
 function buildRecoveryMailtoLink(email, name, code, password) {
   const appUrl = window.location.origin;
   const subject = 'Recuperação de Senha - Krya BJJ';
@@ -4524,7 +4545,7 @@ export default function App() {
                         : 'bg-slate-900 border-slate-800'
                     }`}
                   >
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="font-bold text-sm text-white flex items-center gap-2 flex-wrap">
                         {st.name}
                         {st.familyRole === 'titular' && (
@@ -4598,12 +4619,22 @@ export default function App() {
                         Aprovar Pagamento
                       </button>
                     ) : (
-                      <button
-                        onClick={() => setManualPayStudent(st)}
-                        className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shrink-0"
-                      >
-                        Dar Baixa Manual
-                      </button>
+                      <div className="flex flex-col gap-1.5 shrink-0">
+                        <button
+                          onClick={() => setManualPayStudent(st)}
+                          className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                        >
+                          Dar Baixa Manual
+                        </button>
+                        <a
+                          href={buildRenewalWhatsAppLink(st, fin)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-[11px] font-bold text-center transition"
+                        >
+                          Lembrete WhatsApp
+                        </a>
+                      </div>
                     )}
                   </div>
                 );
