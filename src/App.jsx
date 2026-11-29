@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText, History
 } from 'lucide-react';
 
 // =========================================================================
@@ -15,7 +15,9 @@ const SUPABASE_ANON_KEY = 'sb_publishable_ZD9Lf2vJhoTUKXs1jl971A_viY2Ql9A';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const SCHEDULES_CLOUD_ID = '__krya_schedules__';
 const CONFIG_CLOUD_ID = '__krya_config__';
+const AUDIT_LOGS_CLOUD_ID = '__krya_audit_logs__';
 const PREREGS_TABLE = 'Krya_preregs';
+const MEDICAL_REPORT_GRACE_DAYS = 30;
 
 // =========================================================================
 // LEITURA SEGURA DO LOCALSTORAGE E NORMALIZAÇÃO DE BUSCA
@@ -44,6 +46,58 @@ function generateUniqueId(prefix = 'id') {
     return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
   }
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function getStaffRoleLabel(memberRole) {
+  if (memberRole === 'reception_admin') return 'Admin Recepção';
+  if (memberRole === 'admin') return 'Admin';
+  return 'Prof';
+}
+
+// =========================================================================
+// PRAZO DE 30 DIAS PARA ENVIO DO LAUDO MÉDICO (CONDIÇÃO ESPECIAL)
+// =========================================================================
+function getMedicalReportDeadlineMs(student) {
+  if (!student?.hasSpecialCondition) return null;
+  if (student.medicalReportDeadlineMs) return Number(student.medicalReportDeadlineMs);
+  if (student.medicalReportDeadlineAt) {
+    const parsed = new Date(student.medicalReportDeadlineAt).getTime();
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  const baseMs = student.termsAcceptedAt
+    ? new Date(student.termsAcceptedAt).getTime()
+    : Date.now();
+  const safeBase = Number.isNaN(baseMs) ? Date.now() : baseMs;
+  return safeBase + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000;
+}
+
+function getMedicalReportState(student, nowMs = Date.now()) {
+  if (!student?.hasSpecialCondition) {
+    return {
+      requiresReport: false,
+      hasReport: true,
+      isExpired: false,
+      daysRemaining: null,
+      deadlineStr: ''
+    };
+  }
+
+  const hasReport = Boolean(student.medicalReportPhoto);
+  const deadlineMs = getMedicalReportDeadlineMs(student);
+  const deadlineStr = deadlineMs ? new Date(deadlineMs).toLocaleDateString('pt-BR') : '';
+  const diffDays = deadlineMs
+    ? Math.ceil((deadlineMs - nowMs) / (1000 * 60 * 60 * 24))
+    : MEDICAL_REPORT_GRACE_DAYS;
+
+  const isExpired = !hasReport && deadlineMs !== null && nowMs > deadlineMs;
+
+  return {
+    requiresReport: true,
+    hasReport,
+    isExpired,
+    daysRemaining: Math.max(0, diffDays),
+    deadlineStr
+  };
 }
 
 // =========================================================================
@@ -142,7 +196,7 @@ function buildBirthdayWhatsAppLink(student) {
 }
 
 // =========================================================================
-// GRADE DE HORÁRIOS PADRÃO KRYA BJJ (EDITÁVEL PELO MASTER)
+// GRADE DE HORÁRIOS PADRÃO KRYA BJJ (EDITÁVEL PELO MASTER & ADMIN RECEPÇÃO)
 // =========================================================================
 const INITIAL_SCHEDULES = [
   { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Qua / Sex' },
@@ -156,9 +210,9 @@ const INITIAL_SCHEDULES = [
 // GERADOR DE LOGIN E SENHA ALEATÓRIOS PARA PROFESSORES E ADMINISTRADORES
 // =========================================================================
 function generateStaffCredentials(name, memberRole = 'prof') {
-  const fallback = memberRole === 'admin' ? 'ADMIN' : 'PROF';
+  const fallback = memberRole === 'reception_admin' ? 'RECEPCAO' : memberRole === 'admin' ? 'ADMIN' : 'PROF';
   const cleanFirst = (name || fallback)
-    .replace(/^(prof\.?|admin\.?|adm\.?)\s*/i, '')
+    .replace(/^(prof\.?|admin\.?|adm\.?|recep[cç][aã]o\.?)\s*/i, '')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .split(' ')[0]
     .toUpperCase()
@@ -200,7 +254,7 @@ function generateUniqueStudentCode(fullName, age, existingStudents = [], preferr
 }
 
 // =========================================================================
-// COMPETÊNCIA MENSAL E ESTADO FINANCEIRO EFETIVO (COM FAMÍLIA E TOLERÂNCIA)
+// COMPETÊNCIA MENSAL E ESTADO FINANCEIRO EFETIVO (COM FAMÍLIA, TOLERÂNCIA E LAUDO)
 // =========================================================================
 function getCurrentCompetence(date = new Date()) {
   const year = date.getFullYear();
@@ -231,7 +285,12 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
   const dueLimit = Math.min(daysInMonth, dueDay + Number(toleranceDays || 0));
 
   const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
-  const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue;
+  const reportState = getMedicalReportState(student, now.getTime());
+  const isBlocked =
+    student.status === 'Inativo' ||
+    ref.status === 'Inativo' ||
+    isOverdue ||
+    reportState.isExpired;
 
   const chargeInfo = isDependent
     ? { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' }
@@ -249,7 +308,11 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
     isProportional: chargeInfo.isProportional,
     nextDueDateStr: chargeInfo.nextDueDateStr,
     isBlocked,
-    isOverdue
+    isOverdue,
+    medicalReportExpired: reportState.isExpired,
+    medicalReportDaysRemaining: reportState.daysRemaining,
+    medicalReportDeadlineStr: reportState.deadlineStr,
+    hasMedicalReport: reportState.hasReport
   };
 }
 
@@ -423,9 +486,10 @@ function getAdultClassesPerDegree(beltId) {
 }
 
 function calculateAge(birthDateStr) {
-  if (!birthDateStr) return 18;
+  if (!birthDateStr) return null;
   const today = new Date();
   const birth = new Date(birthDateStr + 'T12:00:00');
+  if (Number.isNaN(birth.getTime())) return null;
   let age = today.getFullYear() - birth.getFullYear();
   const m = today.getMonth() - birth.getMonth();
   if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
@@ -441,9 +505,9 @@ function getGraduationYearAge(birthDateStr, fallbackAge = 18) {
 }
 
 function getCategoryFromAge(age, birthDateStr = null) {
-  const yearAge = getGraduationYearAge(birthDateStr, age);
+  const yearAge = getGraduationYearAge(birthDateStr, age ?? 18);
   if (yearAge >= 16) return 'Adultos (16+)';
-  if (age <= 6) return 'Baby Kids (4-6)';
+  if ((age ?? 18) <= 6) return 'Baby Kids (4-6)';
   return 'Kids / Juvenil (7-15)';
 }
 
@@ -454,7 +518,7 @@ function isKidsOrJuvenilCategory(category) {
 // FAIXAS DISPONÍVEIS NO SELETOR (A PARTIR DO ANO QUE COMPLETA 15 ANOS JÁ LIBERA FAIXA AZUL)
 function getAvailableBelts(category, birthDateStr, age) {
   if (category === 'Adultos (16+)') return ADULT_BELTS;
-  const yearAge = getGraduationYearAge(birthDateStr, age);
+  const yearAge = getGraduationYearAge(birthDateStr, age ?? 12);
   if (yearAge >= 15) {
     const blueBelt = ADULT_BELTS.find(b => b.id === 'azul');
     return [...KIDS_BELTS, { ...blueBelt, name: 'Azul (Juvenil / Adulto)' }];
@@ -478,14 +542,14 @@ function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin') {
   return [entry, ...prevHistory].slice(0, 60);
 }
 
-function compressImage(file) {
+function compressImage(file, maxDimension = 300, quality = 0.75) {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = (e) => {
       const img = new Image();
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        const max = 300;
+        const max = maxDimension;
         let w = img.width;
         let h = img.height;
         if (w > h) { if (w > max) { h *= max / w; w = max; } }
@@ -494,7 +558,7 @@ function compressImage(file) {
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL('image/jpeg', 0.75));
+        resolve(canvas.toDataURL('image/jpeg', quality));
       };
       img.src = e.target.result;
     };
@@ -519,11 +583,37 @@ function buildReceiptWhatsAppLink(academyPhone, student, amountOverride = null) 
   return `https://wa.me/55${digits}?text=${encodeURIComponent(msg)}`;
 }
 
+function buildTermWhatsAppLink(targetPhone, student, recipientLabel = 'Aluno') {
+  const isMinor = Number(student.age) < 18;
+  const guardianName = student.guardianFullName || student.guardianName || 'Responsável Legal';
+  const docLines = isMinor
+    ? `\nResponsável Legal: ${guardianName}\nCPF do Responsável: ${student.guardianCpf || 'Não informado'}\nRG do Responsável: ${student.guardianRg || 'Não informado'}\nConcordância do Aluno(a)/Juvenil: ${student.studentConductAgreed ? 'Confirmada' : 'Registrada'}`
+    : '';
+  const reportState = getMedicalReportState(student);
+  const specialLines = student.hasSpecialCondition
+    ? `\nCondição Especial / Deficiência: ${student.specialConditionDesc || 'Informada'}\nLaudo Médico Específico p/ Jiu-Jitsu: ${reportState.hasReport ? 'Anexado na ficha' : `Prazo até ${reportState.deadlineStr} (30 dias)`}`
+    : '';
+  const acceptedAt = student.termsAcceptedAt || new Date().toLocaleString('pt-BR');
+  const msg =
+    `COMPROVAÇÃO DE ACEITE DO TERMO — KRYA BJJ\n\n` +
+    `Destinatário: ${recipientLabel}\n` +
+    `Atleta/Aluno: ${student.name} (Código: ${student.code})\n` +
+    `Status: ACEITO DIGITALMENTE ✓\n` +
+    `Data/Hora do Aceite: ${acceptedAt}` +
+    `${docLines}${specialLines}\n\n` +
+    `Cláusulas aceitas: ciência dos riscos do Jiu-Jitsu, aptidão física, respeito ao tatame/professor/colegas, higiene/conduta e uso de imagem na Krya BJJ. Oss! 🖤💛`;
+
+  const digits = (targetPhone || '').replace(/\D/g, '');
+  const prefix = digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text=';
+  return `${prefix}${encodeURIComponent(msg)}`;
+}
+
 function buildRenewalWhatsAppLink(student, fin) {
   const firstName = (student.name || 'Atleta').split(' ')[0];
-  const isMinor = student.age < 18 && student.guardianName;
+  const isMinor = student.age < 18 && (student.guardianFullName || student.guardianName);
+  const guardianLabel = student.guardianFullName || student.guardianName;
   const greeting = isMinor
-    ? `Olá ${student.guardianName}! Passando para lembrar da renovação do plano de ${firstName} na Krya BJJ.`
+    ? `Olá ${guardianLabel}! Passando para lembrar da renovação do plano de ${firstName} na Krya BJJ.`
     : `Olá ${firstName}! Passando para lembrar da renovação do seu plano na Krya BJJ.`;
   const plan = student.familyRole === 'titular' ? getFamilyPlanById(student.familyPlanId) : null;
   const planLine = plan ? `\nPlano: ${plan.name}` : `\nCategoria: ${student.category}`;
@@ -664,6 +754,15 @@ const INITIAL_STUDENTS = [
     monthsInBelt: 5,
     behavioral: { rel: true, comp: true, notas: false, hab: true },
     guardianName: 'Gabriela Campos de Oliveira',
+    guardianFullName: 'Gabriela Campos de Oliveira',
+    guardianCpf: '',
+    guardianRg: '',
+    guardianPhone: '(51) 99999-1111',
+    studentConductAgreed: true,
+    hasSpecialCondition: false,
+    specialConditionDesc: '',
+    medicalReportPhoto: '',
+    medicalReportDeadlineMs: null,
     address: 'Porto Alegre, RS',
     dueDay: 5,
     fee: 185,
@@ -697,6 +796,15 @@ const INITIAL_STUDENTS = [
     monthsInBelt: 4,
     behavioral: { rel: true, comp: false, notas: false, hab: true },
     guardianName: 'Mariana Oliveira',
+    guardianFullName: 'Mariana Oliveira',
+    guardianCpf: '',
+    guardianRg: '',
+    guardianPhone: '(51) 99999-2222',
+    studentConductAgreed: true,
+    hasSpecialCondition: false,
+    specialConditionDesc: '',
+    medicalReportPhoto: '',
+    medicalReportDeadlineMs: null,
     address: 'Porto Alegre, RS',
     dueDay: 10,
     fee: 185,
@@ -730,6 +838,15 @@ const INITIAL_STUDENTS = [
     monthsInBelt: 7,
     behavioral: { rel: true, comp: true, notas: true, hab: true },
     guardianName: 'Carlos Silva',
+    guardianFullName: 'Carlos Silva',
+    guardianCpf: '',
+    guardianRg: '',
+    guardianPhone: '(51) 99999-3333',
+    studentConductAgreed: true,
+    hasSpecialCondition: false,
+    specialConditionDesc: '',
+    medicalReportPhoto: '',
+    medicalReportDeadlineMs: null,
     address: 'Porto Alegre, RS',
     dueDay: 5,
     fee: 185,
@@ -763,6 +880,15 @@ const INITIAL_STUDENTS = [
     monthsInBelt: 6,
     behavioral: {},
     guardianName: '',
+    guardianFullName: '',
+    guardianCpf: '',
+    guardianRg: '',
+    guardianPhone: '',
+    studentConductAgreed: true,
+    hasSpecialCondition: false,
+    specialConditionDesc: '',
+    medicalReportPhoto: '',
+    medicalReportDeadlineMs: null,
     address: 'Porto Alegre, RS',
     dueDay: 5,
     fee: 200,
@@ -785,7 +911,8 @@ const INITIAL_STUDENTS = [
 const INITIAL_PROFESSORS = [
   { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', beltId: 'preta', degrees: 1, classes: 'Adultos, Kids & Baby Kids', photo: '' },
   { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', photo: '' },
-  { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', photo: '' }
+  { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', photo: '' },
+  { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
 ];
 
 const INITIAL_PRE_REGS = [
@@ -914,12 +1041,16 @@ export default function App() {
   const [preRegs, setPreRegs] = useState(() => dedupePreRegs(safeReadStorage('krya_preregs_v1', INITIAL_PRE_REGS)));
   const [schedules, setSchedules] = useState(() => safeReadStorage('krya_schedules_v1', INITIAL_SCHEDULES));
   const [config, setConfig] = useState(() => normalizeConfig(safeReadStorage('krya_config_v1', INITIAL_CONFIG)));
+  const [auditLogs, setAuditLogs] = useState(() => {
+    const saved = safeReadStorage('krya_audit_logs_v1', []);
+    return Array.isArray(saved) ? saved : [];
+  });
 
   // HORÁRIO SELECIONADO (NO PAINEL DO ALUNO, PROFESSOR E ADMIN)
   const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
   const [staffActiveScheduleId, setStaffActiveScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
 
-  // NOVO HORÁRIO E EDIÇÃO DE HORÁRIO (MASTER)
+  // NOVO HORÁRIO E EDIÇÃO DE HORÁRIO (MASTER / ADMIN RECEPÇÃO)
   const [newSchedTime, setNewSchedTime] = useState('18:30');
   const [newSchedTitle, setNewSchedTitle] = useState('');
   const [newSchedTatame, setNewSchedTatame] = useState('Tatame 1');
@@ -965,12 +1096,19 @@ export default function App() {
   const [copiedCreds, setCopiedCreds] = useState(false);
   const [submittingPreReg, setSubmittingPreReg] = useState(false);
 
-  // CAMPOS DA FICHA CADASTRAL DO ALUNO
+  // CAMPOS DA FICHA CADASTRAL DO ALUNO (DATA EM BRANCO + RESPONSÁVEL MENOR DE 18 + DEFICIÊNCIA/LAUDO 30D)
   const [compName, setCompName] = useState(() => initialUrlPreReg?.name || '');
   const [compPhone, setCompPhone] = useState(() => initialUrlPreReg?.phone || '');
   const [compEmail, setCompEmail] = useState(() => initialUrlPreReg?.email || '');
-  const [compBirth, setCompBirth] = useState('2000-01-01');
-  const [compGuardian, setCompGuardian] = useState('');
+  const [compBirth, setCompBirth] = useState('');
+  const [compGuardianName, setCompGuardianName] = useState('');
+  const [compGuardianCpf, setCompGuardianCpf] = useState('');
+  const [compGuardianRg, setCompGuardianRg] = useState('');
+  const [compGuardianPhone, setCompGuardianPhone] = useState('');
+  const [compStudentConductAgreed, setCompStudentConductAgreed] = useState(false);
+  const [compHasSpecialCondition, setCompHasSpecialCondition] = useState(false);
+  const [compSpecialConditionDesc, setCompSpecialConditionDesc] = useState('');
+  const [compMedicalReportPhoto, setCompMedicalReportPhoto] = useState('');
   const [compCep, setCompCep] = useState('');
   const [compAddress, setCompAddress] = useState('');
   const [compNumber, setCompNumber] = useState('');
@@ -980,6 +1118,18 @@ export default function App() {
   const [compFamilyPlanId, setCompFamilyPlanId] = useState('1a_1k');
   const [compFamilyMembers, setCompFamilyMembers] = useState('');
   const [compAcceptedTerms, setCompAcceptedTerms] = useState(false);
+
+  // ASSINATURA OBRIGATÓRIA DO TERMO PARA ALUNOS ANTIGOS SEM ACEITE
+  const [retroGuardianName, setRetroGuardianName] = useState('');
+  const [retroGuardianCpf, setRetroGuardianCpf] = useState('');
+  const [retroGuardianRg, setRetroGuardianRg] = useState('');
+  const [retroGuardianPhone, setRetroGuardianPhone] = useState('');
+  const [retroStudentConductAgreed, setRetroStudentConductAgreed] = useState(false);
+  const [retroHasSpecialCondition, setRetroHasSpecialCondition] = useState(false);
+  const [retroSpecialConditionDesc, setRetroSpecialConditionDesc] = useState('');
+  const [retroMedicalReportPhoto, setRetroMedicalReportPhoto] = useState('');
+  const [retroAcceptedTerms, setRetroAcceptedTerms] = useState(false);
+  const [savingRetroTerm, setSavingRetroTerm] = useState(false);
 
   // MODAL DE SOLICITAÇÃO DE PLANO FAMILIAR (NO PAINEL DO ALUNO)
   const [showFamilyReqModal, setShowFamilyReqModal] = useState(false);
@@ -1025,6 +1175,9 @@ export default function App() {
   useEffect(() => {
     try { localStorage.setItem('krya_config_v1', JSON.stringify(config)); } catch {}
   }, [config]);
+  useEffect(() => {
+    try { localStorage.setItem('krya_audit_logs_v1', JSON.stringify(auditLogs)); } catch {}
+  }, [auditLogs]);
 
   useEffect(() => {
     if (role && role !== 'complete_prereg') {
@@ -1132,6 +1285,50 @@ export default function App() {
     }
   };
 
+  const currentProfessor = useMemo(
+    () => professors.find(p => p.id === loggedProfId) || null,
+    [professors, loggedProfId]
+  );
+
+  const actorName = useMemo(() => {
+    if (currentProfessor?.name) return currentProfessor.name;
+    if (role === 'master') return 'Master';
+    if (role === 'reception_admin') return 'Admin Recepção';
+    if (role === 'admin') return 'Admin';
+    if (role === 'prof') return 'Professor';
+    return 'Sistema';
+  }, [currentProfessor, role]);
+
+  const recordAuditLog = async (actionType, description) => {
+    const entry = {
+      id: generateUniqueId('log'),
+      timestamp: new Date().toLocaleString('pt-BR'),
+      actorName,
+      actorRole: role || 'system',
+      actionType,
+      description
+    };
+
+    const nextLogs = [entry, ...auditLogs].slice(0, 300);
+    setAuditLogs(nextLogs);
+    try { localStorage.setItem('krya_audit_logs_v1', JSON.stringify(nextLogs)); } catch {}
+
+    if (supabase) {
+      const payload = {
+        id: AUDIT_LOGS_CLOUD_ID,
+        isSystemConfig: true,
+        logs: nextLogs
+      };
+      const { error } = await supabase.from('krya_professors').upsert({
+        id: AUDIT_LOGS_CLOUD_ID,
+        data: payload
+      });
+      if (error) {
+        await supabase.from('krya_professors').upsert(payload);
+      }
+    }
+  };
+
   // =========================================================================
   // SINCRONIZAÇÃO EM TEMPO REAL COM SUPABASE
   // =========================================================================
@@ -1164,8 +1361,16 @@ export default function App() {
             if (cfgRecord && cfgRecord.config && typeof cfgRecord.config === 'object') {
               setConfig(normalizeConfig(cfgRecord.config));
             }
+            const logRecord = allPr.find(x => x.id === AUDIT_LOGS_CLOUD_ID);
+            if (logRecord && Array.isArray(logRecord.logs)) {
+              setAuditLogs(logRecord.logs);
+            }
             const realProfs = allPr.filter(
-              x => x.id !== SCHEDULES_CLOUD_ID && x.id !== CONFIG_CLOUD_ID && !x.isSystemConfig
+              x =>
+                x.id !== SCHEDULES_CLOUD_ID &&
+                x.id !== CONFIG_CLOUD_ID &&
+                x.id !== AUDIT_LOGS_CLOUD_ID &&
+                !x.isSystemConfig
             );
             if (realProfs.length) setProfessors(realProfs);
           }
@@ -1203,7 +1408,12 @@ export default function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const oldId = payload.old?.id;
-          if (oldId && oldId !== SCHEDULES_CLOUD_ID && oldId !== CONFIG_CLOUD_ID) {
+          if (
+            oldId &&
+            oldId !== SCHEDULES_CLOUD_ID &&
+            oldId !== CONFIG_CLOUD_ID &&
+            oldId !== AUDIT_LOGS_CLOUD_ID
+          ) {
             setProfessors(prev => prev.filter(x => x.id !== oldId));
           }
           return;
@@ -1215,6 +1425,10 @@ export default function App() {
         }
         if (rec?.id === CONFIG_CLOUD_ID && rec.config && typeof rec.config === 'object') {
           setConfig(normalizeConfig(rec.config));
+          return;
+        }
+        if (rec?.id === AUDIT_LOGS_CLOUD_ID && Array.isArray(rec.logs)) {
+          setAuditLogs(rec.logs);
           return;
         }
         if (rec?.id && !rec.isSystemConfig) {
@@ -1297,7 +1511,7 @@ export default function App() {
     }
   };
 
-  const saveSchedules = async (nextSchedules) => {
+  const saveSchedules = async (nextSchedules, logDescription = '') => {
     setSchedules(nextSchedules);
     try { localStorage.setItem('krya_schedules_v1', JSON.stringify(nextSchedules)); } catch {}
     if (supabase) {
@@ -1317,15 +1531,19 @@ export default function App() {
         }
       }
     }
+    if (logDescription) {
+      await recordAuditLog('GRADE_HORARIOS', `${actorName} ${logDescription}`);
+    }
   };
 
-  const saveStudent = async (st) => {
+  const saveStudent = async (st, auditMeta = null) => {
     const existing = students.find(x => x.id === st.id);
     const mergedStudent = existing
       ? {
           ...existing,
           ...st,
           photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
+          medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
           pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
           attendanceHistory:
             Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
@@ -1347,9 +1565,16 @@ export default function App() {
         }
       }
     }
+
+    if (auditMeta?.description) {
+      await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
+    } else if (!existing) {
+      await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
+    }
   };
 
   const deleteStudent = async (studentId) => {
+    const targetStudent = students.find(s => s.id === studentId);
     const dependentsToUnlink = students.filter(
       s => s.familyRole === 'dependente' && s.familyTitularId === studentId
     );
@@ -1395,9 +1620,16 @@ export default function App() {
         await supabase.from('krya_students').upsert({ id: updatedDep.id, data: updatedDep });
       }
     }
+
+    if (targetStudent) {
+      await recordAuditLog(
+        'EXCLUSAO_ALUNO',
+        `${actorName} excluiu o aluno ${targetStudent.name} (${targetStudent.code})`
+      );
+    }
   };
 
-  const saveProfessor = async (prof) => {
+  const saveProfessor = async (prof, auditMeta = null) => {
     const existing = professors.find(x => x.id === prof.id);
     const mergedProf = existing
       ? {
@@ -1420,15 +1652,26 @@ export default function App() {
         }
       }
     }
+
+    if (auditMeta?.description) {
+      await recordAuditLog(auditMeta.type || 'EQUIPE', `${actorName} ${auditMeta.description}`);
+    }
   };
 
   const deleteProfessor = async (profId) => {
+    const targetProf = professors.find(p => p.id === profId);
     setProfessors(prev => prev.filter(x => x.id !== profId));
     if (supabase) {
       const { error } = await supabase.from('krya_professors').delete().eq('id', profId);
       if (error) {
         notifySyncError('Erro ao excluir membro da equipe no Supabase.');
       }
+    }
+    if (targetProf) {
+      await recordAuditLog(
+        'EXCLUSAO_EQUIPE',
+        `${actorName} excluiu ${targetProf.name} (${getStaffRoleLabel(targetProf.role)})`
+      );
     }
   };
 
@@ -1457,12 +1700,19 @@ export default function App() {
   };
 
   const deletePreReg = async (token) => {
+    const targetPr = preRegs.find(p => p.token === token);
     setPreRegs(prev => prev.filter(x => x.token !== token));
     if (supabase) {
       const { error } = await supabase.from(PREREGS_TABLE).delete().eq('token', token);
       if (error) {
         notifySyncError('Erro ao excluir pré-cadastro no Supabase.');
       }
+    }
+    if (targetPr) {
+      await recordAuditLog(
+        'EXCLUSAO_PRE_CADASTRO',
+        `${actorName} excluiu o pré-cadastro de ${targetPr.name} (${targetPr.token})`
+      );
     }
   };
 
@@ -1486,6 +1736,15 @@ export default function App() {
       monthsInBelt: 0,
       behavioral: { rel: false, comp: false, notas: false, hab: false },
       guardianName: '',
+      guardianFullName: '',
+      guardianCpf: '',
+      guardianRg: '',
+      guardianPhone: '',
+      studentConductAgreed: true,
+      hasSpecialCondition: false,
+      specialConditionDesc: '',
+      medicalReportPhoto: '',
+      medicalReportDeadlineMs: null,
       address: 'Porto Alegre, RS',
       dueDay: 5,
       fee: config.adultFee,
@@ -1504,7 +1763,10 @@ export default function App() {
       photo: ''
     };
 
-    await saveStudent(newStudent);
+    await saveStudent(newStudent, {
+      type: 'ATIVACAO_ALUNO',
+      description: `ativou a ficha do aluno ${newStudent.name} (${newStudent.code}) via pré-cadastro ${pr.token}`
+    });
     await savePreReg({ ...pr, used: true, generatedCode: code });
     setEditingPreReg(null);
     setConfirmDelete(false);
@@ -1532,8 +1794,8 @@ export default function App() {
     );
     if (foundStaff) {
       setLoggedProfId(foundStaff.id);
-      if (foundStaff.role === 'admin') {
-        setRole('admin');
+      if (foundStaff.role === 'admin' || foundStaff.role === 'reception_admin') {
+        setRole(foundStaff.role);
         setActiveTab('alunos');
         setSelectedFolder(null);
       } else {
@@ -1628,6 +1890,7 @@ export default function App() {
       used: false
     };
     await savePreReg(pr);
+    await recordAuditLog('PRE_CADASTRO', `${actorName} gerou pré-cadastro para ${pr.name} (${pr.token})`);
     setNewPreName(''); setNewPrePhone(''); setNewPreEmail('');
     setShowPreRegModal(false);
     handleSelectTab('precadastro');
@@ -1649,7 +1912,17 @@ export default function App() {
 
   const handleFinishPreReg = async (e) => {
     e.preventDefault();
-    if (!compAcceptedTerms) return;
+    if (!compBirth || !compAcceptedTerms) return;
+
+    const age = calculateAge(compBirth);
+    if (age === null) return;
+    const isMinor = age < 18;
+    if (isMinor && (!compGuardianName.trim() || !compGuardianCpf.trim() || !compGuardianRg.trim() || !compStudentConductAgreed)) {
+      return;
+    }
+    if (compHasSpecialCondition && !compSpecialConditionDesc.trim()) {
+      return;
+    }
 
     const pr =
       preRegs.find(p => p.token === activePreRegToken) ||
@@ -1663,14 +1936,18 @@ export default function App() {
       const finalName = compName.trim() || pr.name || 'Aluno Krya';
       const finalPhone = compPhone.trim() || pr.phone || '';
       const finalEmail = compEmail.trim() || pr.email || '';
-      const age = calculateAge(compBirth);
       const category = getCategoryFromAge(age, compBirth);
       const isAdultGrad = category === 'Adultos (16+)';
       const fee = isAdultGrad ? config.adultFee : config.kidsFee;
       const code = generateUniqueStudentCode(finalName, age, students);
       const generatedPass = String(Math.floor(100000 + Math.random() * 900000));
-      const acceptedAt = new Date().toLocaleString('pt-BR');
-      const acceptedBy = age < 18 ? (compGuardian.trim() || 'Responsável Legal') : finalName;
+      const nowMs = Date.now();
+      const acceptedAt = new Date(nowMs).toLocaleString('pt-BR');
+      const deadlineMs = compHasSpecialCondition
+        ? nowMs + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000
+        : null;
+      const guardianCleanName = compGuardianName.trim();
+      const acceptedBy = isMinor ? `${guardianCleanName} (Responsável) + ${finalName} (Aluno/Juvenil)` : finalName;
 
       const newStudent = {
         id: generateUniqueId(code),
@@ -1687,7 +1964,16 @@ export default function App() {
         classesInCurrentDegree: 0,
         monthsInBelt: 0,
         behavioral: { rel: false, comp: false, notas: false, hab: false },
-        guardianName: age < 18 ? compGuardian : '',
+        guardianName: isMinor ? guardianCleanName : '',
+        guardianFullName: isMinor ? guardianCleanName : '',
+        guardianCpf: isMinor ? compGuardianCpf.trim() : '',
+        guardianRg: isMinor ? compGuardianRg.trim() : '',
+        guardianPhone: isMinor ? compGuardianPhone.trim() : '',
+        studentConductAgreed: isMinor ? Boolean(compStudentConductAgreed) : true,
+        hasSpecialCondition: Boolean(compHasSpecialCondition),
+        specialConditionDesc: compHasSpecialCondition ? compSpecialConditionDesc.trim() : '',
+        medicalReportPhoto: compHasSpecialCondition ? compMedicalReportPhoto : '',
+        medicalReportDeadlineMs: deadlineMs,
         address: `${compAddress}${compNumber ? ', nº ' + compNumber : ''}`,
         dueDay: Number(compDueDay),
         fee,
@@ -1711,7 +1997,16 @@ export default function App() {
         photo: compPhoto
       };
 
-      await saveStudent(newStudent);
+      const specialLogNote = compHasSpecialCondition
+        ? (compMedicalReportPhoto
+            ? ' [Condição Especial + Laudo Anexado]'
+            : ` [Condição Especial • Prazo 30d p/ Laudo até ${new Date(deadlineMs).toLocaleDateString('pt-BR')}]`)
+        : '';
+
+      await saveStudent(newStudent, {
+        type: 'CADASTRO_ALUNO',
+        description: `concluiu o cadastro do aluno ${newStudent.name} (${newStudent.code})${specialLogNote}`
+      });
       await savePreReg({
         ...pr,
         name: finalName,
@@ -1723,6 +2018,8 @@ export default function App() {
       setCompletedCredentials({
         name: newStudent.name,
         phone: newStudent.phone,
+        guardianPhone: newStudent.guardianPhone,
+        isMinor,
         code,
         password: generatedPass,
         studentId: newStudent.id
@@ -1737,14 +2034,9 @@ export default function App() {
     [students, loggedStudentId]
   );
 
-  const currentProfessor = useMemo(
-    () => professors.find(p => p.id === loggedProfId) || null,
-    [professors, loggedProfId]
-  );
-
-  // SOMENTE PROFESSORES (PARA EXIBIÇÃO AO ALUNO E AO ADMIN)
+  // SOMENTE PROFESSORES (PARA EXIBIÇÃO AO ALUNO E AOS PAINÉIS OPERACIONAIS)
   const onlyProfessors = useMemo(
-    () => professors.filter(p => p.role !== 'admin'),
+    () => professors.filter(p => p.role !== 'admin' && p.role !== 'reception_admin'),
     [professors]
   );
 
@@ -1786,7 +2078,7 @@ export default function App() {
 
   const searchNorm = normalizeSearchText(search);
 
-  // COMPONENTE DO BANNER DE ANIVERSARIANTES (MASTER, ADMIN E PROFESSOR)
+  // COMPONENTE DO BANNER DE ANIVERSARIANTES (MASTER, ADMIN RECEPÇÃO, ADMIN E PROFESSOR)
   const renderBirthdayBanner = (showUpcoming = false) => {
     if (todayBirthdays.length === 0 && (!showUpcoming || upcomingBirthdays.length === 0)) {
       return null;
@@ -1804,6 +2096,7 @@ export default function App() {
             </div>
             {todayBirthdays.map(st => {
               const turning = getTurningAge(st.birthDate, st.age);
+              const guardianLabel = st.guardianFullName || st.guardianName;
               return (
                 <div
                   key={st.id}
@@ -1814,7 +2107,7 @@ export default function App() {
                       {st.name} <span className="text-amber-400">({turning} anos)</span>
                     </div>
                     <div className="text-[11px] text-slate-400 truncate">
-                      {st.category}{st.guardianName ? ` • Resp.: ${st.guardianName}` : ''}
+                      {st.category}{guardianLabel ? ` • Resp.: ${guardianLabel}` : ''}
                     </div>
                   </div>
                   <a
@@ -1913,10 +2206,32 @@ export default function App() {
       (activePreRegToken ? { token: activePreRegToken, name: compName, phone: compPhone, email: compEmail, used: false } : null);
 
     const previewAge = calculateAge(compBirth);
-    const previewCat = getCategoryFromAge(previewAge, compBirth);
+    const previewCat = previewAge !== null ? getCategoryFromAge(previewAge, compBirth) : 'Preencha a data de nascimento';
     const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
-    const previewProportional = calculateProportionalFee(previewFee, compDueDay);
-    const isMinor = previewAge < 18;
+    const previewProportional = previewAge !== null ? calculateProportionalFee(previewFee, compDueDay) : { isProportional: false };
+    const isMinor = previewAge !== null && previewAge < 18;
+    const completedStudentObj = completedCredentials
+      ? students.find(s => s.id === completedCredentials.studentId)
+      : null;
+
+    const allRequiredFilled =
+      Boolean(compName.trim()) &&
+      Boolean(compPhone.trim()) &&
+      Boolean(compEmail.trim()) &&
+      Boolean(compBirth) &&
+      previewAge !== null &&
+      Boolean(compAddress.trim()) &&
+      Boolean(compNumber.trim()) &&
+      compAcceptedTerms &&
+      (!isMinor || (
+        Boolean(compGuardianName.trim()) &&
+        Boolean(compGuardianCpf.trim()) &&
+        Boolean(compGuardianRg.trim()) &&
+        Boolean(compGuardianPhone.trim()) &&
+        compStudentConductAgreed
+      )) &&
+      (!compHasSpecialCondition || Boolean(compSpecialConditionDesc.trim())) &&
+      (!compWantFamily || Boolean(compFamilyMembers.trim()));
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
@@ -1965,6 +2280,35 @@ export default function App() {
               </div>
 
               <div className="space-y-2">
+                {completedCredentials.isMinor && completedStudentObj && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={buildTermWhatsAppLink(
+                        completedCredentials.guardianPhone || completedCredentials.phone,
+                        completedStudentObj,
+                        'Responsável Legal'
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="py-2.5 px-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/50 text-amber-200 font-bold text-xs text-center transition"
+                    >
+                      Termo p/ Responsável
+                    </a>
+                    <a
+                      href={buildTermWhatsAppLink(
+                        completedCredentials.phone,
+                        completedStudentObj,
+                        'Aluno / Juvenil'
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="py-2.5 px-2 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 border border-blue-500/50 text-blue-200 font-bold text-xs text-center transition"
+                    >
+                      Termo p/ Aluno
+                    </a>
+                  </div>
+                )}
+
                 <a
                   href={buildCredentialsWhatsAppLink(
                     completedCredentials.phone,
@@ -2022,11 +2366,11 @@ export default function App() {
             <form onSubmit={handleFinishPreReg} className="space-y-3.5">
               <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 text-xs">
                 <div className="text-amber-400 font-semibold">Pré-cadastro ({pr.token})</div>
-                <p className="text-slate-400 mt-0.5">Complete seus dados abaixo e aceite o termo para receber seu login e senha na hora.</p>
+                <p className="text-slate-400 mt-0.5">Preencha todos os campos obrigatórios (incluindo a data de nascimento) e aceite o termo para finalizar.</p>
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Nome Completo do Aluno</label>
+                <label className="block text-xs text-slate-400 mb-1">Nome Completo do Aluno *</label>
                 <input
                   type="text"
                   required
@@ -2038,7 +2382,7 @@ export default function App() {
 
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">WhatsApp</label>
+                  <label className="block text-xs text-slate-400 mb-1">WhatsApp do Aluno *</label>
                   <input
                     type="text"
                     required
@@ -2048,7 +2392,7 @@ export default function App() {
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">E-mail</label>
+                  <label className="block text-xs text-slate-400 mb-1">E-mail *</label>
                   <input
                     type="email"
                     required
@@ -2065,14 +2409,14 @@ export default function App() {
                   type="file"
                   accept="image/*"
                   onChange={async (e) => {
-                    if (e.target.files?.[0]) setCompPhoto(await compressImage(e.target.files[0]));
+                    if (e.target.files?.[0]) setCompPhoto(await compressImage(e.target.files[0], 300, 0.75));
                   }}
                   className="text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-amber-400"
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Data de Nascimento</label>
+                <label className="block text-xs text-slate-400 mb-1">Data de Nascimento *</label>
                 <input
                   type="date"
                   required
@@ -2080,36 +2424,85 @@ export default function App() {
                   onChange={(e) => setCompBirth(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
                 />
-                <div className="mt-1.5 flex justify-between text-xs bg-slate-800/70 px-3 py-1.5 rounded-lg">
-                  <span className="text-amber-300 font-medium">{previewCat}</span>
-                  <span className="text-emerald-400 font-bold">Mensalidade: R$ {previewFee},00</span>
-                </div>
-                {previewProportional.isProportional && (
-                  <div className="mt-1 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg">
-                    Proporcional estimado ({previewProportional.days} dias até {previewProportional.nextDueDateStr}): <strong>R$ {previewProportional.amount},00</strong>
-                  </div>
+                {previewAge !== null ? (
+                  <>
+                    <div className="mt-1.5 flex justify-between text-xs bg-slate-800/70 px-3 py-1.5 rounded-lg">
+                      <span className="text-amber-300 font-medium">{previewCat} ({previewAge} anos)</span>
+                      <span className="text-emerald-400 font-bold">Mensalidade: R$ {previewFee},00</span>
+                    </div>
+                    {previewProportional.isProportional && (
+                      <div className="mt-1 text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 px-3 py-1.5 rounded-lg">
+                        Proporcional estimado ({previewProportional.days} dias até {previewProportional.nextDueDateStr}): <strong>R$ {previewProportional.amount},00</strong>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <p className="text-[11px] text-amber-300 mt-1">
+                    Informe a data de nascimento para identificar a categoria e os campos obrigatórios.
+                  </p>
                 )}
               </div>
 
               {isMinor && (
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Nome Completo do Responsável (Pai/Mãe)</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Ex.: Gabriela Campos"
-                    value={compGuardian}
-                    onChange={(e) => setCompGuardian(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
-                  />
+                <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2.5">
+                  <div className="text-xs font-bold text-amber-400">
+                    Dados do Responsável Legal (Menor de 18 Anos) *
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">Nome Completo do Responsável *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ex.: Gabriela Campos de Oliveira"
+                      value={compGuardianName}
+                      onChange={(e) => setCompGuardianName(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">CPF do Responsável *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="000.000.000-00"
+                        value={compGuardianCpf}
+                        onChange={(e) => setCompGuardianCpf(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">RG do Responsável *</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="0000000000"
+                        value={compGuardianRg}
+                        onChange={(e) => setCompGuardianRg(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-slate-400 mb-1">WhatsApp do Responsável *</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="(51) 99999-9999"
+                      value={compGuardianPhone}
+                      onChange={(e) => setCompGuardianPhone(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                    />
+                  </div>
                 </div>
               )}
 
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs text-slate-400 mb-1">CEP</label>
+                  <label className="block text-xs text-slate-400 mb-1">CEP *</label>
                   <input
                     type="text"
+                    required
                     maxLength={8}
                     placeholder="90000000"
                     value={compCep}
@@ -2118,7 +2511,7 @@ export default function App() {
                   />
                 </div>
                 <div className="col-span-2">
-                  <label className="block text-xs text-slate-400 mb-1">Número / Complemento</label>
+                  <label className="block text-xs text-slate-400 mb-1">Número / Complemento *</label>
                   <input
                     type="text"
                     required
@@ -2131,7 +2524,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Endereço Completo</label>
+                <label className="block text-xs text-slate-400 mb-1">Endereço Completo *</label>
                 <input
                   type="text"
                   required
@@ -2143,7 +2536,7 @@ export default function App() {
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Melhor Dia de Vencimento da Mensalidade</label>
+                <label className="block text-xs text-slate-400 mb-1">Melhor Dia de Vencimento da Mensalidade *</label>
                 <div className="grid grid-cols-5 gap-2">
                   {[5, 10, 15, 20, 25].map(d => (
                     <button
@@ -2190,7 +2583,7 @@ export default function App() {
                     <input
                       type="text"
                       required={compWantFamily}
-                      placeholder="Nome dos familiares que treinam juntos"
+                      placeholder="Nome dos familiares que treinam juntos *"
                       value={compFamilyMembers}
                       onChange={(e) => setCompFamilyMembers(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs"
@@ -2203,16 +2596,96 @@ export default function App() {
               </div>
 
               {/* TERMO DE RESPONSABILIDADE E CONDUTA KRYA BJJ */}
-              <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3.5 space-y-2.5">
+              <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3.5 space-y-3">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
                   <FileText className="w-4 h-4 shrink-0" />
                   Termo de Responsabilidade e Conduta — Krya BJJ
                 </div>
 
+                {/* DOIS BOTÕES: SEM DEFICIÊNCIA VS COM DEFICIÊNCIA (PRAZO DE 30 DIAS PARA LAUDO) */}
+                <div className="space-y-2">
+                  <div className="text-[11px] text-slate-400 font-semibold">
+                    Condição física / deficiência:
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompHasSpecialCondition(false);
+                        setCompSpecialConditionDesc('');
+                        setCompMedicalReportPhoto('');
+                      }}
+                      className={`py-2.5 px-2.5 rounded-xl text-xs font-bold border text-center transition ${
+                        !compHasSpecialCondition
+                          ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                          : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                      }`}
+                    >
+                      Sem Deficiência (Pula Laudo)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCompHasSpecialCondition(true)}
+                      className={`py-2.5 px-2.5 rounded-xl text-xs font-bold border text-center transition ${
+                        compHasSpecialCondition
+                          ? 'bg-amber-500 text-slate-950 border-amber-400'
+                          : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-amber-500/40'
+                      }`}
+                    >
+                      Tem Deficiência / Condição Especial
+                    </button>
+                  </div>
+
+                  {compHasSpecialCondition && (
+                    <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3 space-y-2.5 text-xs">
+                      <p className="text-[11px] text-amber-200 leading-relaxed">
+                        Para deficiência ou condição especial (ex.: TDAH, TEA, Síndrome de Down etc.), você pode finalizar agora para treinar sob cuidado e tem <strong>30 dias para anexar o laudo médico apto ao Jiu-Jitsu</strong>. Após 30 dias sem laudo, o check-in fica bloqueado até o envio.
+                      </p>
+                      <div>
+                        <label className="block text-[11px] text-slate-300 mb-1">Qual deficiência / condição e cuidados necessários? *</label>
+                        <input
+                          type="text"
+                          required={compHasSpecialCondition}
+                          placeholder="Ex.: Síndrome de Down / TDAH — cuidados de atenção"
+                          value={compSpecialConditionDesc}
+                          onChange={(e) => setCompSpecialConditionDesc(e.target.value)}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-300 mb-1">Foto do Laudo Médico (pode enviar agora ou em até 30 dias)</label>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={async (e) => {
+                            if (e.target.files?.[0]) {
+                              setCompMedicalReportPhoto(await compressImage(e.target.files[0], 700, 0.8));
+                            }
+                          }}
+                          className="text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-amber-400 w-full"
+                        />
+                        {compMedicalReportPhoto && (
+                          <div className="mt-2 flex items-center justify-between gap-2 bg-slate-900 border border-slate-700 rounded-xl p-2">
+                            <img src={compMedicalReportPhoto} alt="Laudo médico" className="w-14 h-14 rounded-lg object-cover shrink-0" />
+                            <span className="text-[11px] text-emerald-400 font-semibold flex-1">Laudo anexado ✓</span>
+                            <button
+                              type="button"
+                              onClick={() => setCompMedicalReportPhoto('')}
+                              className="text-[11px] text-red-400 hover:text-red-300"
+                            >
+                              Remover
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <div className="max-h-40 overflow-y-auto pr-1.5 text-[11px] text-slate-300 leading-relaxed space-y-2 border-y border-slate-800 py-2.5">
                   <p>
                     {isMinor
-                      ? <>Na qualidade de responsável legal pelo(a) aluno(a) <strong>{compName || 'menor'}</strong>, declaro estar ciente e autorizo sua participação nos treinos de Brazilian Jiu-Jitsu na <strong>Krya BJJ</strong>, concordando integralmente com as cláusulas abaixo:</>
+                      ? <>Na qualidade de responsável legal (<strong>{compGuardianName || 'Responsável'}</strong>) pelo(a) aluno(a) <strong>{compName || 'menor'}</strong>, declaro estar ciente e autorizo sua participação nos treinos de Brazilian Jiu-Jitsu na <strong>Krya BJJ</strong>, concordando integralmente com as cláusulas abaixo:</>
                       : <>Eu, <strong>{compName || 'aluno(a)'}</strong>, declaro estar ciente e concordo integralmente com as cláusulas abaixo para a prática de Brazilian Jiu-Jitsu na <strong>Krya BJJ</strong>:</>}
                   </p>
                   <p>
@@ -2232,29 +2705,58 @@ export default function App() {
                   </p>
                 </div>
 
-                <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer pt-0.5">
-                  <input
-                    type="checkbox"
-                    required
-                    checked={compAcceptedTerms}
-                    onChange={(e) => setCompAcceptedTerms(e.target.checked)}
-                    className="mt-0.5 rounded accent-emerald-500 shrink-0"
-                  />
-                  <span>
-                    Li, estou ciente dos riscos e <strong>concordo integralmente</strong> com o Termo de Responsabilidade e Conduta da Krya BJJ.
-                  </span>
-                </label>
+                {isMinor ? (
+                  <div className="space-y-2 pt-0.5">
+                    <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={compAcceptedTerms}
+                        onChange={(e) => setCompAcceptedTerms(e.target.checked)}
+                        className="mt-0.5 rounded accent-emerald-500 shrink-0"
+                      />
+                      <span>
+                        <strong>Responsável Legal:</strong> Li, conferi meus dados{compHasSpecialCondition ? ' e estou ciente do prazo de 30 dias para o laudo específico de Jiu-Jitsu' : ''} e <strong>concordo integralmente</strong> com o Termo de Responsabilidade e Conduta da Krya BJJ.
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 text-xs text-amber-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        required
+                        checked={compStudentConductAgreed}
+                        onChange={(e) => setCompStudentConductAgreed(e.target.checked)}
+                        className="mt-0.5 rounded accent-amber-500 shrink-0"
+                      />
+                      <span>
+                        <strong>Aluno / Adolescente:</strong> Concordo em respeitar o professor, os colegas, as regras do tatame sagrado e a disciplina da Krya BJJ.
+                      </span>
+                    </label>
+                  </div>
+                ) : (
+                  <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer pt-0.5">
+                    <input
+                      type="checkbox"
+                      required
+                      checked={compAcceptedTerms}
+                      onChange={(e) => setCompAcceptedTerms(e.target.checked)}
+                      className="mt-0.5 rounded accent-emerald-500 shrink-0"
+                    />
+                    <span>
+                      Li, estou ciente dos riscos{compHasSpecialCondition ? ' e do prazo de 30 dias para enviar o laudo de Jiu-Jitsu' : ''} e <strong>concordo integralmente</strong> com o Termo de Responsabilidade e Conduta da Krya BJJ.
+                    </span>
+                  </label>
+                )}
               </div>
 
               <button
                 type="submit"
-                disabled={submittingPreReg || !compAcceptedTerms}
+                disabled={submittingPreReg || !allRequiredFilled}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold text-sm transition shadow-lg"
               >
                 {submittingPreReg
                   ? 'Salvando Ficha...'
-                  : !compAcceptedTerms
-                  ? 'Concorde com o Termo para Concluir'
+                  : !allRequiredFilled
+                  ? 'Preencha Todos os Campos e Aceites'
                   : 'Concordo — Finalizar Cadastro'}
               </button>
             </form>
@@ -2291,7 +2793,7 @@ export default function App() {
               <label className="block text-xs text-slate-400 mb-1">Código do Aluno, Professor, Admin, E-mail ou Perfil</label>
               <input
                 type="text"
-                placeholder="Ex.: HEITOR12, LUCIANO01, ADMIN01 ou master"
+                placeholder="Ex.: HEITOR12, LUCIANO01, RECEPCAO01 ou master"
                 value={loginInput}
                 onChange={(e) => setLoginInput(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none"
@@ -2466,6 +2968,244 @@ export default function App() {
       );
     }
 
+    // AVISO / ASSINATURA OBRIGATÓRIA DO TERMO PARA ALUNOS ANTIGOS SEM ACEITE
+    if (!st.termsAccepted) {
+      const stIsMinor = Number(st.age) < 18;
+      const canSubmitRetro =
+        retroAcceptedTerms &&
+        (!stIsMinor || (
+          Boolean(retroGuardianName.trim()) &&
+          Boolean(retroGuardianCpf.trim()) &&
+          Boolean(retroGuardianRg.trim()) &&
+          Boolean(retroGuardianPhone.trim()) &&
+          retroStudentConductAgreed
+        )) &&
+        (!retroHasSpecialCondition || Boolean(retroSpecialConditionDesc.trim()));
+
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
+          <div className="w-full max-w-md bg-slate-900 border border-amber-500/40 rounded-3xl p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-5 h-5 text-amber-400 shrink-0" />
+                <h2 className="font-bold text-base text-white">Atualização Obrigatória • Termo Krya BJJ</h2>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Sair
+              </button>
+            </div>
+
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-xs text-amber-200 leading-relaxed">
+              Olá, <strong>{st.name}</strong>! Identificamos que o seu cadastro é anterior ao novo Termo de Responsabilidade e Conduta da <strong>Krya BJJ</strong>. Leia e confirme abaixo para liberar o seu aplicativo.
+            </div>
+
+            {stIsMinor && (
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 text-xs">
+                <div className="font-bold text-amber-400">Dados do Responsável Legal (Menor de 18 Anos) *</div>
+                <input
+                  type="text"
+                  required
+                  placeholder="Nome completo do responsável *"
+                  value={retroGuardianName}
+                  onChange={(e) => setRetroGuardianName(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="CPF do responsável *"
+                    value={retroGuardianCpf}
+                    onChange={(e) => setRetroGuardianCpf(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="RG do responsável *"
+                    value={retroGuardianRg}
+                    onChange={(e) => setRetroGuardianRg(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <input
+                  type="text"
+                  required
+                  placeholder="WhatsApp do responsável *"
+                  value={retroGuardianPhone}
+                  onChange={(e) => setRetroGuardianPhone(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="text-[11px] text-slate-400 font-semibold">Condição física / deficiência:</div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRetroHasSpecialCondition(false);
+                    setRetroSpecialConditionDesc('');
+                    setRetroMedicalReportPhoto('');
+                  }}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border text-center transition ${
+                    !retroHasSpecialCondition
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  Sem Deficiência (Pula Laudo)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRetroHasSpecialCondition(true)}
+                  className={`py-2 px-2 rounded-xl text-xs font-bold border text-center transition ${
+                    retroHasSpecialCondition
+                      ? 'bg-amber-500 text-slate-950 border-amber-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-700'
+                  }`}
+                >
+                  Tem Deficiência / Condição Especial
+                </button>
+              </div>
+
+              {retroHasSpecialCondition && (
+                <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-3 space-y-2 text-xs">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Qual deficiência / condição e cuidados? *"
+                    value={retroSpecialConditionDesc}
+                    onChange={(e) => setRetroSpecialConditionDesc(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs"
+                  />
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1">Foto do Laudo Médico (pode enviar agora ou em até 30 dias)</label>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        if (e.target.files?.[0]) {
+                          setRetroMedicalReportPhoto(await compressImage(e.target.files[0], 700, 0.8));
+                        }
+                      }}
+                      className="text-xs text-slate-300 file:mr-2 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:bg-slate-800 file:text-amber-400 w-full"
+                    />
+                    {retroMedicalReportPhoto && (
+                      <div className="mt-1.5 flex items-center gap-2">
+                        <img src={retroMedicalReportPhoto} alt="Laudo" className="w-12 h-12 rounded-lg object-cover" />
+                        <span className="text-[11px] text-emerald-400 font-semibold">Laudo anexado ✓</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="max-h-40 overflow-y-auto pr-1.5 text-[11px] text-slate-300 leading-relaxed space-y-2 border-y border-slate-800 py-2.5">
+              <p>
+                <strong>1. Riscos da Prática:</strong> O Jiu-Jitsu é uma arte marcial de contato físico intenso que envolve quedas, projeções, imobilizações, chaves articulares e estrangulamentos, havendo riscos inerentes (como torções, contusões e lesões).
+              </p>
+              <p>
+                <strong>2. Aptidão Física e Saúde:</strong> Declaro que o(a) atleta está apto(a) fisicamente e comprometo-me a informar qualquer condição médica ou lesão.
+              </p>
+              <p>
+                <strong>3. Respeito, Disciplina e Tatame Sagrado:</strong> O tatame é um espaço sagrado que exige respeito absoluto ao professor/mestre, aos colegas e à disciplina da Krya BJJ.
+              </p>
+              <p>
+                <strong>4. Higiene e Conduta:</strong> Manter kimono limpo, unhas cortadas, não pisar descalço fora do tatame nem calçado sobre ele, e não treinar com ferimentos abertos ou lesões contagiosas.
+              </p>
+              <p>
+                <strong>5. Uso de Imagem:</strong> Autorizo o uso gratuito de fotos e vídeos de treinos, eventos e graduações para divulgação institucional da Krya BJJ.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-start gap-2.5 text-xs text-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={retroAcceptedTerms}
+                  onChange={(e) => setRetroAcceptedTerms(e.target.checked)}
+                  className="mt-0.5 rounded accent-emerald-500 shrink-0"
+                />
+                <span>
+                  {stIsMinor
+                    ? <><strong>Responsável Legal:</strong> Confirmo os dados e <strong>concordo integralmente</strong> com o Termo da Krya BJJ.</>
+                    : <>Li, estou ciente dos riscos e <strong>concordo integralmente</strong> com o Termo de Responsabilidade e Conduta da Krya BJJ.</>}
+                </span>
+              </label>
+
+              {stIsMinor && (
+                <label className="flex items-start gap-2.5 text-xs text-amber-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={retroStudentConductAgreed}
+                    onChange={(e) => setRetroStudentConductAgreed(e.target.checked)}
+                    className="mt-0.5 rounded accent-amber-500 shrink-0"
+                  />
+                  <span>
+                    <strong>Aluno / Adolescente:</strong> Concordo com as regras de conduta e respeito no tatame da Krya BJJ.
+                  </span>
+                </label>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!canSubmitRetro || savingRetroTerm}
+              onClick={async () => {
+                if (!canSubmitRetro || savingRetroTerm) return;
+                setSavingRetroTerm(true);
+                try {
+                  const nowMs = Date.now();
+                  const acceptedAt = new Date(nowMs).toLocaleString('pt-BR');
+                  const deadlineMs = retroHasSpecialCondition
+                    ? nowMs + MEDICAL_REPORT_GRACE_DAYS * 24 * 60 * 60 * 1000
+                    : null;
+                  const gName = retroGuardianName.trim();
+                  const acceptedBy = stIsMinor
+                    ? `${gName} (Responsável) + ${st.name} (Aluno/Juvenil)`
+                    : st.name;
+                  await saveStudent(
+                    {
+                      ...st,
+                      guardianName: stIsMinor ? gName : (st.guardianName || ''),
+                      guardianFullName: stIsMinor ? gName : (st.guardianFullName || ''),
+                      guardianCpf: stIsMinor ? retroGuardianCpf.trim() : (st.guardianCpf || ''),
+                      guardianRg: stIsMinor ? retroGuardianRg.trim() : (st.guardianRg || ''),
+                      guardianPhone: stIsMinor ? retroGuardianPhone.trim() : (st.guardianPhone || ''),
+                      studentConductAgreed: stIsMinor ? Boolean(retroStudentConductAgreed) : true,
+                      hasSpecialCondition: Boolean(retroHasSpecialCondition),
+                      specialConditionDesc: retroHasSpecialCondition ? retroSpecialConditionDesc.trim() : '',
+                      medicalReportPhoto: retroHasSpecialCondition ? retroMedicalReportPhoto : '',
+                      medicalReportDeadlineMs: deadlineMs,
+                      termsAccepted: true,
+                      termsAcceptedAt: acceptedAt,
+                      termsAcceptedBy: acceptedBy
+                    },
+                    {
+                      type: 'TERMO_ASSINADO',
+                      description: `assinou o Termo de Responsabilidade e Conduta (${st.name} • ${st.code})${retroHasSpecialCondition ? ' [Condição Especial • Prazo 30d p/ Laudo]' : ''}`
+                    }
+                  );
+                } finally {
+                  setSavingRetroTerm(false);
+                }
+              }}
+              className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 font-bold text-sm transition"
+            >
+              {savingRetroTerm ? 'Salvando...' : 'Confirmar e Assinar Termo'}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
     const isAdult = st.category === 'Adultos (16+)';
     const isAdultBelt = isAdult || isAdultBeltId(st.beltId);
@@ -2540,7 +3280,51 @@ export default function App() {
             </button>
           )}
 
-          {fin.isBlocked && (
+          {/* AVISO / PRAZO DE 30 DIAS PARA ENVIO DO LAUDO MÉDICO */}
+          {st.hasSpecialCondition && !fin.hasMedicalReport && (
+            <div className={`rounded-2xl p-3.5 border space-y-2.5 ${
+              fin.medicalReportExpired
+                ? 'bg-red-950/80 border-red-600/60 text-red-200'
+                : 'bg-amber-500/10 border-amber-500/40 text-amber-200'
+            }`}>
+              <div className="flex items-start gap-2.5 text-xs leading-relaxed">
+                <AlertCircle className={`w-5 h-5 shrink-0 mt-0.5 ${fin.medicalReportExpired ? 'text-red-400' : 'text-amber-400'}`} />
+                <div>
+                  <strong className="block">
+                    {fin.medicalReportExpired
+                      ? 'Prazo de 30 dias para o laudo vencido — Check-in bloqueado!'
+                      : `Prazo de 30 dias para enviar o laudo (${fin.medicalReportDaysRemaining} dia(s) restante(s))`}
+                  </strong>
+                  {fin.medicalReportExpired
+                    ? 'Anexe agora a foto do laudo médico autorizando a prática do Jiu-Jitsu para liberar novamente suas marcações de aula.'
+                    : `Treinando sob cuidado até ${fin.medicalReportDeadlineStr}. Envie a foto do laudo médico autorizando o Jiu-Jitsu antes do prazo para evitar bloqueio.`}
+                </div>
+              </div>
+              <label className="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition">
+                <FileText className="w-4 h-4" />
+                Anexar Foto do Laudo Médico Agora
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    if (e.target.files?.[0]) {
+                      const compressed = await compressImage(e.target.files[0], 700, 0.8);
+                      await saveStudent(
+                        { ...st, medicalReportPhoto: compressed },
+                        {
+                          type: 'LAUDO_MEDICO',
+                          description: `anexou a foto do laudo médico para ${st.name} (${st.code})`
+                        }
+                      );
+                    }
+                  }}
+                />
+              </label>
+            </div>
+          )}
+
+          {fin.isBlocked && !fin.medicalReportExpired && (
             <div className="bg-red-950/70 border border-red-600/60 rounded-2xl p-3.5 flex items-start gap-2.5">
               <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
               <div className="text-xs text-red-200 leading-relaxed">
@@ -2574,7 +3358,7 @@ export default function App() {
                   className="hidden"
                   onChange={async (e) => {
                     if (e.target.files?.[0]) {
-                      const compressed = await compressImage(e.target.files[0]);
+                      const compressed = await compressImage(e.target.files[0], 300, 0.75);
                       saveStudent({ ...st, photo: compressed });
                     }
                   }}
@@ -2725,7 +3509,9 @@ export default function App() {
                 >
                   <CheckCircle2 className="w-5 h-5" />
                   {fin.isBlocked
-                    ? (isAwaitingApproval
+                    ? (fin.medicalReportExpired
+                        ? 'Check-in Bloqueado (Envie o Laudo Médico)'
+                        : isAwaitingApproval
                         ? 'Check-in Bloqueado (Aguardando Aprovação do Pagamento)'
                         : 'Check-in Bloqueado (Pendência Financeira)')
                     : `Marcar Presença (${selectedSched?.time || ''})`}
@@ -3151,7 +3937,7 @@ export default function App() {
   // CELULAR DO PROFESSOR
   // =========================================================================
   if (role === 'prof') {
-    const profLabel = currentProfessor?.name || 'Professor';
+    const profLabel = actorName;
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
@@ -3226,12 +4012,18 @@ export default function App() {
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
-                        onClick={() => saveStudent({
-                          ...st,
-                          classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                          attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, profLabel),
-                          pendingCheckin: null
-                        })}
+                        onClick={() => saveStudent(
+                          {
+                            ...st,
+                            classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                            attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, profLabel),
+                            pendingCheckin: null
+                          },
+                          {
+                            type: 'PRESENCA_AULA',
+                            description: `confirmou presença (${st.pendingCheckin?.label || 'Aula'}) para ${st.name} (${st.code})`
+                          }
+                        )}
                         className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
                       >
                         Aprovar +1 Aula
@@ -3316,11 +4108,17 @@ export default function App() {
                         </div>
                       </div>
                       <button
-                        onClick={() => saveStudent({
-                          ...st,
-                          classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                          attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, profLabel)
-                        })}
+                        onClick={() => saveStudent(
+                          {
+                            ...st,
+                            classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                            attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, profLabel)
+                          },
+                          {
+                            type: 'PRESENCA_AULA',
+                            description: `marcou +1 aula para ${st.name} (${st.code})`
+                          }
+                        )}
                         className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
                       >
                         +1 Aula
@@ -3331,13 +4129,19 @@ export default function App() {
 
                     {readyForBlue && (
                       <button
-                        onClick={() => saveStudent({
-                          ...st,
-                          category: 'Adultos (16+)',
-                          beltId: 'azul',
-                          degrees: 0,
-                          classesInCurrentDegree: 0
-                        })}
+                        onClick={() => saveStudent(
+                          {
+                            ...st,
+                            category: 'Adultos (16+)',
+                            beltId: 'azul',
+                            degrees: 0,
+                            classesInCurrentDegree: 0
+                          },
+                          {
+                            type: 'TROCA_FAIXA',
+                            description: `promoveu ${st.name} (${st.code}) para Adultos (16+) — Faixa Azul`
+                          }
+                        )}
                         className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition"
                       >
                         Promover para Adultos (16+) — Faixa Azul
@@ -3347,11 +4151,20 @@ export default function App() {
                     <div className="flex items-center justify-between pt-1">
                       <button
                         disabled={st.degrees >= maxDeg}
-                        onClick={() => saveStudent({
-                          ...st,
-                          degrees: Math.min(maxDeg, st.degrees + 1),
-                          classesInCurrentDegree: 0
-                        })}
+                        onClick={() => {
+                          const nextDeg = Math.min(maxDeg, st.degrees + 1);
+                          saveStudent(
+                            {
+                              ...st,
+                              degrees: nextDeg,
+                              classesInCurrentDegree: 0
+                            },
+                            {
+                              type: 'GRAU',
+                              description: `concedeu o ${nextDeg}º grau para ${st.name} (${st.code})`
+                            }
+                          );
+                        }}
                         className="text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:cursor-not-allowed px-3 py-1.5 rounded-lg text-amber-300 font-semibold"
                       >
                         {st.degrees >= maxDeg ? `Limite (${maxDeg}º Grau)` : '+ Conceder Grau'}
@@ -3389,12 +4202,14 @@ export default function App() {
   }
 
   // =========================================================================
-  // PAINEL MASTER & ADMINISTRADOR
+  // PAINEL MASTER, ADMIN RECEPÇÃO & ADMINISTRADOR
   // =========================================================================
   const isMaster = role === 'master';
-  const visibleStaff = isMaster ? professors : onlyProfessors;
+  const isReceptionAdmin = role === 'reception_admin';
+  const canManageAll = isMaster || isReceptionAdmin;
+  const visibleStaff = canManageAll ? professors : onlyProfessors;
   const currentCompetence = getCurrentCompetence();
-  const staffActorLabel = currentProfessor?.name || (isMaster ? 'Master' : 'Admin');
+  const staffActorLabel = actorName;
 
   const totalRevenue = students
     .filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Em dia')
@@ -3458,8 +4273,8 @@ export default function App() {
     },
     {
       id: 'professores',
-      title: isMaster ? 'Professores & Admins' : 'Professores',
-      subtitle: isMaster ? 'Equipe técnica e administração Krya BJJ' : 'Equipe técnica Krya BJJ',
+      title: canManageAll ? 'Professores & Admins' : 'Professores',
+      subtitle: canManageAll ? 'Equipe técnica e administração Krya BJJ' : 'Equipe técnica Krya BJJ',
       count: visibleStaff.length,
       accentClass: 'bg-purple-500/15 text-purple-400 border-purple-500/30',
       items: visibleStaff
@@ -3483,6 +4298,8 @@ export default function App() {
             <div className="text-[10px] text-amber-400 uppercase font-bold">
               {isMaster
                 ? 'Controle Total • Dono Master'
+                : isReceptionAdmin
+                ? `Admin Recepção • ${currentProfessor?.name || 'Recepção'}`
                 : currentProfessor
                 ? `Painel Administrativo • ${currentProfessor.name}`
                 : 'Painel Administrativo'}
@@ -3532,6 +4349,7 @@ export default function App() {
               icon: DollarSign
             },
             ...(isMaster ? [
+              { id: 'historico', label: `Histórico Geral (${auditLogs.length})`, icon: History },
               { id: 'config', label: 'Configurações & Senhas', icon: KeyRound }
             ] : [])
           ].map(tab => (
@@ -3549,7 +4367,40 @@ export default function App() {
           ))}
         </div>
 
-        {/* ABA: HORÁRIOS & PRESENÇAS (ADMIN / MASTER) */}
+        {/* ABA EXCLUSIVA DO MASTER: HISTÓRICO GERAL DE MOVIMENTAÇÕES */}
+        {activeTab === 'historico' && isMaster && (
+          <div className="mt-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="font-bold text-sm text-amber-400 flex items-center gap-1.5">
+                <History className="w-4 h-4" /> Histórico Geral de Movimentações (Exclusivo Master)
+              </h2>
+              <span className="text-[11px] text-slate-400">{auditLogs.length} registros</span>
+            </div>
+
+            {auditLogs.length === 0 ? (
+              <div className="text-center py-10 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
+                Nenhuma movimentação registrada ainda. Cadastros, exclusões, aulas, graus, baixas e alterações de grade aparecerão aqui automaticamente.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {auditLogs.map(log => (
+                  <div
+                    key={log.id}
+                    className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                  >
+                    <div className="text-xs text-slate-200 leading-relaxed">
+                      <span className="font-bold text-amber-400 mr-1.5">[{log.actionType}]</span>
+                      <span>{log.description}</span>
+                    </div>
+                    <span className="text-[11px] font-mono text-slate-400 shrink-0">{log.timestamp}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ABA: HORÁRIOS & PRESENÇAS (ADMIN RECEPÇÃO / ADMIN / MASTER) */}
         {activeTab === 'horarios' && (
           <div className="mt-2 space-y-4">
             <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 space-y-3">
@@ -3594,12 +4445,18 @@ export default function App() {
                       </div>
                       <div className="flex items-center gap-2">
                         <button
-                          onClick={() => saveStudent({
-                            ...st,
-                            classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                            attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, staffActorLabel),
-                            pendingCheckin: null
-                          })}
+                          onClick={() => saveStudent(
+                            {
+                              ...st,
+                              classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                              attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, staffActorLabel),
+                              pendingCheckin: null
+                            },
+                            {
+                              type: 'PRESENCA_AULA',
+                              description: `confirmou presença (${st.pendingCheckin?.label || 'Aula'}) para ${st.name} (${st.code})`
+                            }
+                          )}
                           className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
                         >
                           Confirmar +1 Aula
@@ -3618,7 +4475,7 @@ export default function App() {
               )}
             </div>
 
-            {/* GRADE DE HORÁRIOS DA ACADEMIA (MASTER PODE EDITAR / ADICIONAR / REMOVER) */}
+            {/* GRADE DE HORÁRIOS DA ACADEMIA (MASTER & ADMIN RECEPÇÃO PODEM EDITAR / ADICIONAR / REMOVER) */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
               <h3 className="font-bold text-sm text-slate-200">Grade de Horários Krya BJJ</h3>
               <div className="space-y-2">
@@ -3631,7 +4488,7 @@ export default function App() {
                       </div>
                       <div className="text-xs text-slate-400">{sc.tatame} • {sc.days}</div>
                     </div>
-                    {isMaster && (
+                    {canManageAll && (
                       <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
@@ -3644,7 +4501,10 @@ export default function App() {
                         <button
                           type="button"
                           title="Excluir horário"
-                          onClick={() => saveSchedules(schedules.filter(x => x.id !== sc.id))}
+                          onClick={() => saveSchedules(
+                            schedules.filter(x => x.id !== sc.id),
+                            `excluiu o horário ${sc.time} — ${sc.title} (${sc.tatame})`
+                          )}
                           className="p-2 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-300 transition"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -3655,9 +4515,9 @@ export default function App() {
                 ))}
               </div>
 
-              {isMaster && (
+              {canManageAll && (
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!newSchedTime.trim() || !newSchedTitle.trim()) return;
                     const created = {
@@ -3667,7 +4527,10 @@ export default function App() {
                       tatame: newSchedTatame,
                       days: newSchedDays.trim() || 'Seg a Sex'
                     };
-                    saveSchedules([...schedules, created]);
+                    await saveSchedules(
+                      [...schedules, created],
+                      `adicionou o horário ${created.time} — ${created.title} (${created.tatame})`
+                    );
                     setNewSchedTitle('');
                   }}
                   className="pt-3 border-t border-slate-800 space-y-2.5"
@@ -3775,7 +4638,7 @@ export default function App() {
                     type="text"
                     placeholder={
                       selectedFolder === 'professores'
-                        ? (isMaster ? 'Buscar professor ou administrador...' : 'Buscar professor por nome...')
+                        ? (canManageAll ? 'Buscar professor ou administrador...' : 'Buscar professor por nome...')
                         : 'Buscar aluno por nome ou código...'
                     }
                     value={search}
@@ -3800,7 +4663,9 @@ export default function App() {
                       <div className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3.5 space-y-2">
                         <div className="flex items-center justify-between">
                           <span className="text-xs font-bold text-emerald-400">
-                            {lastCreatedProf.role === 'admin'
+                            {lastCreatedProf.role === 'reception_admin'
+                              ? 'Admin Recepção cadastrado com acesso gerado!'
+                              : lastCreatedProf.role === 'admin'
                               ? 'Administrador cadastrado com acesso gerado!'
                               : 'Professor cadastrado com acesso gerado!'}
                           </span>
@@ -3822,18 +4687,19 @@ export default function App() {
                       {visibleStaff
                         .filter(p => normalizeSearchText(p.name).includes(searchNorm))
                         .map(prof => {
-                          const isStaffAdmin = prof.role === 'admin';
+                          const isStaffAdmin = prof.role === 'admin' || prof.role === 'reception_admin';
+                          const roleBadge = getStaffRoleLabel(prof.role);
                           return (
                             <div
                               key={prof.id}
                               onClick={() => {
-                                if (isMaster) {
+                                if (canManageAll) {
                                   setEditingProf({ ...prof, role: prof.role || 'prof', photo: prof.photo || '' });
                                   setConfirmDelete(false);
                                 }
                               }}
                               className={`bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 ${
-                                isMaster ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
+                                canManageAll ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
                               }`}
                             >
                               <div className="flex items-center gap-3">
@@ -3845,7 +4711,7 @@ export default function App() {
                                       {prof.name.replace(/^(Prof\.?|Admin\.?)\s*/i, '')[0] || 'K'}
                                     </div>
                                   )}
-                                  {isMaster && (
+                                  {canManageAll && (
                                     <label
                                       title="Adicionar ou alterar foto"
                                       className="absolute -bottom-1 -right-1 bg-amber-500 text-slate-950 p-1.5 rounded-full cursor-pointer"
@@ -3857,8 +4723,11 @@ export default function App() {
                                         className="hidden"
                                         onChange={async (e) => {
                                           if (e.target.files?.[0]) {
-                                            const compressed = await compressImage(e.target.files[0]);
-                                            await saveProfessor({ ...prof, photo: compressed });
+                                            const compressed = await compressImage(e.target.files[0], 300, 0.75);
+                                            await saveProfessor(
+                                              { ...prof, photo: compressed },
+                                              { type: 'FOTO_EQUIPE', description: `atualizou a foto de ${prof.name}` }
+                                            );
                                           }
                                         }}
                                       />
@@ -3869,28 +4738,32 @@ export default function App() {
                                   <div className="font-bold text-sm truncate flex items-center gap-1.5">
                                     <span className="truncate">{prof.name}</span>
                                     <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold shrink-0 ${
-                                      isStaffAdmin
+                                      prof.role === 'reception_admin'
+                                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                                        : isStaffAdmin
                                         ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                                         : 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
                                     }`}>
-                                      {isStaffAdmin ? 'Admin' : 'Prof'}
+                                      {roleBadge}
                                     </span>
                                   </div>
                                   <div className="text-xs text-slate-400 truncate">
                                     {prof.classes || (isStaffAdmin ? 'Administração & Recepção' : 'Adultos & Kids')}
                                   </div>
                                   <div className="text-[11px] text-amber-400 mt-0.5 uppercase">
-                                    {isStaffAdmin
+                                    {prof.role === 'reception_admin'
+                                      ? 'Recepção • Acesso Operacional Total'
+                                      : isStaffAdmin
                                       ? 'Painel Administrativo'
                                       : `Faixa ${prof.beltId} • ${prof.degrees}º Grau`}
                                   </div>
-                                  {isMaster && prof.login && (
+                                  {canManageAll && prof.login && (
                                     <div className="text-[11px] font-mono text-slate-300 mt-1">
                                       Login: <span className="text-amber-300">{prof.login}</span> • Senha: <span className="text-emerald-400">{prof.password}</span>
                                     </div>
                                   )}
                                 </div>
-                                {isMaster && (
+                                {canManageAll && (
                                   <button
                                     type="button"
                                     title="Editar ou excluir"
@@ -3906,7 +4779,7 @@ export default function App() {
                                 )}
                               </div>
 
-                              {isMaster && prof.login && (
+                              {canManageAll && prof.login && (
                                 <div
                                   className="flex gap-2 pt-2 border-t border-slate-800"
                                   onClick={(e) => e.stopPropagation()}
@@ -3922,7 +4795,7 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => copyWithFeedback(
-                                      `Krya BJJ (${isStaffAdmin ? 'Administrador' : 'Professor'}) - Login: ${prof.login} | Senha: ${prof.password}`,
+                                      `Krya BJJ (${roleBadge}) - Login: ${prof.login} | Senha: ${prof.password}`,
                                       'Acesso copiado!'
                                     )}
                                     className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1"
@@ -3942,18 +4815,27 @@ export default function App() {
                           e.preventDefault();
                           if (!newProfName.trim()) return;
                           const { login, password } = generateStaffCredentials(newProfName.trim(), newProfRole);
+                          const isAnyAdmin = newProfRole === 'admin' || newProfRole === 'reception_admin';
                           const created = {
-                            id: generateUniqueId(newProfRole === 'admin' ? 'admin' : 'prof'),
+                            id: generateUniqueId(newProfRole === 'reception_admin' ? 'recep' : newProfRole === 'admin' ? 'admin' : 'prof'),
                             name: newProfName.trim(),
                             role: newProfRole,
                             login,
                             password,
-                            beltId: newProfRole === 'admin' ? 'preta' : newProfBelt,
-                            degrees: newProfRole === 'admin' ? 0 : Number(newProfDegrees),
-                            classes: newProfRole === 'admin' ? 'Administração & Recepção' : 'Adultos & Kids',
+                            beltId: isAnyAdmin ? 'preta' : newProfBelt,
+                            degrees: isAnyAdmin ? 0 : Number(newProfDegrees),
+                            classes:
+                              newProfRole === 'reception_admin'
+                                ? 'Recepção • Acesso Operacional Total'
+                                : newProfRole === 'admin'
+                                ? 'Administração & Recepção'
+                                : 'Adultos & Kids',
                             photo: newProfPhoto || ''
                           };
-                          await saveProfessor(created);
+                          await saveProfessor(created, {
+                            type: 'CADASTRO_EQUIPE',
+                            description: `cadastrou ${created.name} como ${getStaffRoleLabel(created.role)}`
+                          });
                           setLastCreatedProf(created);
                           setNewProfName('');
                           setNewProfPhoto('');
@@ -3961,7 +4843,7 @@ export default function App() {
                         className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
                       >
                         <h3 className="font-bold text-sm">Cadastrar Professor ou Administrador (Gera Login e Senha)</h3>
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                           <button
                             type="button"
                             onClick={() => setNewProfRole('prof')}
@@ -3984,15 +4866,32 @@ export default function App() {
                           >
                             Administrador
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewProfRole('reception_admin')}
+                            className={`py-2 rounded-xl text-xs font-bold border transition ${
+                              newProfRole === 'reception_admin'
+                                ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                : 'bg-slate-950 text-slate-300 border-slate-800'
+                            }`}
+                          >
+                            Admin Recepção
+                          </button>
                         </div>
                         <input
                           type="text"
-                          placeholder={newProfRole === 'admin' ? 'Nome do Admin (Ex.: Cris / Recepção)' : 'Nome (Ex.: Prof. Matheus)'}
+                          placeholder={
+                            newProfRole === 'reception_admin'
+                              ? 'Nome (Ex.: Recepção Krya)'
+                              : newProfRole === 'admin'
+                              ? 'Nome do Admin (Ex.: Cris / Gabriela)'
+                              : 'Nome (Ex.: Prof. Matheus)'
+                          }
                           value={newProfName}
                           onChange={(e) => setNewProfName(e.target.value)}
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                         />
-                        {newProfRole !== 'admin' && (
+                        {newProfRole !== 'admin' && newProfRole !== 'reception_admin' && (
                           <div className="grid grid-cols-2 gap-2">
                             <select
                               value={newProfBelt}
@@ -4028,7 +4927,7 @@ export default function App() {
                                 accept="image/*"
                                 onChange={async (e) => {
                                   if (e.target.files?.[0]) {
-                                    setNewProfPhoto(await compressImage(e.target.files[0]));
+                                    setNewProfPhoto(await compressImage(e.target.files[0], 300, 0.75));
                                   }
                                 }}
                                 className="block text-[11px] text-slate-400 mt-0.5"
@@ -4046,9 +4945,7 @@ export default function App() {
                           )}
                         </div>
                         <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">
-                          {newProfRole === 'admin'
-                            ? 'Adicionar Administrador e Gerar Acesso'
-                            : 'Adicionar Professor e Gerar Acesso'}
+                          Adicionar {getStaffRoleLabel(newProfRole)} e Gerar Acesso
                         </button>
                       </form>
                     )}
@@ -4070,13 +4967,13 @@ export default function App() {
                           <div
                             key={st.id}
                             onClick={() => {
-                              if (isMaster) {
+                              if (canManageAll) {
                                 setEditingStudent({ ...st });
                                 setConfirmDelete(false);
                               }
                             }}
                             className={`bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 ${
-                              isMaster ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
+                              canManageAll ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
                             }`}
                           >
                             <div className="flex items-center gap-3">
@@ -4117,7 +5014,7 @@ export default function App() {
                                     : `${st.category} • Venc. dia ${st.dueDay}`}
                                 </div>
                               </div>
-                              {isMaster && (
+                              {canManageAll && (
                                 <button
                                   type="button"
                                   title="Editar ou excluir aluno"
@@ -4140,13 +5037,19 @@ export default function App() {
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  saveStudent({
-                                    ...st,
-                                    category: 'Adultos (16+)',
-                                    beltId: 'azul',
-                                    degrees: 0,
-                                    classesInCurrentDegree: 0
-                                  });
+                                  saveStudent(
+                                    {
+                                      ...st,
+                                      category: 'Adultos (16+)',
+                                      beltId: 'azul',
+                                      degrees: 0,
+                                      classesInCurrentDegree: 0
+                                    },
+                                    {
+                                      type: 'TROCA_FAIXA',
+                                      description: `promoveu ${st.name} (${st.code}) para Adultos (16+) — Faixa Azul`
+                                    }
+                                  );
                                 }}
                                 className="w-full py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition"
                               >
@@ -4171,11 +5074,17 @@ export default function App() {
                                   WhatsApp
                                 </a>
                                 <button
-                                  onClick={() => saveStudent({
-                                    ...st,
-                                    classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                                    attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, staffActorLabel)
-                                  })}
+                                  onClick={() => saveStudent(
+                                    {
+                                      ...st,
+                                      classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                                      attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, staffActorLabel)
+                                    },
+                                    {
+                                      type: 'PRESENCA_AULA',
+                                      description: `marcou +1 aula para ${st.name} (${st.code})`
+                                    }
+                                  )}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
                                 >
                                   +Aula
@@ -4266,6 +5175,15 @@ export default function App() {
                           setCompName(pr.name || '');
                           setCompPhone(pr.phone || '');
                           setCompEmail(pr.email || '');
+                          setCompBirth('');
+                          setCompGuardianName('');
+                          setCompGuardianCpf('');
+                          setCompGuardianRg('');
+                          setCompGuardianPhone('');
+                          setCompStudentConductAgreed(false);
+                          setCompHasSpecialCondition(false);
+                          setCompSpecialConditionDesc('');
+                          setCompMedicalReportPhoto('');
                           setCompAcceptedTerms(false);
                           setRole('complete_prereg');
                         }}
@@ -4330,17 +5248,18 @@ export default function App() {
               )
               .map(st => {
                 const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
+                const isMinorStudent = Number(st.age) < 18;
                 return (
                   <div
                     key={st.id}
                     onClick={() => {
-                      if (isMaster) {
+                      if (canManageAll) {
                         setEditingStudent({ ...st });
                         setConfirmDelete(false);
                       }
                     }}
                     className={`bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 ${
-                      isMaster ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
+                      canManageAll ? 'cursor-pointer hover:border-amber-500/40 transition' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -4358,6 +5277,11 @@ export default function App() {
                             {isBirthdayToday(st.birthDate) && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold shrink-0">
                                 🎂 Hoje
+                              </span>
+                            )}
+                            {st.hasSpecialCondition && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold shrink-0">
+                                Condição Especial
                               </span>
                             )}
                             {fin.isBlocked && (
@@ -4378,7 +5302,7 @@ export default function App() {
                         <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400">
                           Ativo ({st.code})
                         </span>
-                        {isMaster && (
+                        {canManageAll && (
                           <button
                             type="button"
                             title="Editar ou excluir aluno"
@@ -4396,13 +5320,42 @@ export default function App() {
                     </div>
 
                     <div className="flex flex-wrap gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
-                      {isMaster && (
+                      {canManageAll && (
                         <button
                           onClick={() => { setEditingStudent({ ...st }); setConfirmDelete(false); }}
                           className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
                         >
                           Abrir Ficha do Aluno
                         </button>
+                      )}
+                      {isMinorStudent ? (
+                        <>
+                          <a
+                            href={buildTermWhatsAppLink(st.guardianPhone || st.phone, st, 'Responsável Legal')}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold text-xs"
+                          >
+                            Termo (Responsável)
+                          </a>
+                          <a
+                            href={buildTermWhatsAppLink(st.phone, st, 'Aluno / Juvenil')}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-3 py-1.5 rounded-xl bg-blue-500/20 border border-blue-500/40 text-blue-200 font-bold text-xs"
+                          >
+                            Termo (Aluno)
+                          </a>
+                        </>
+                      ) : (
+                        <a
+                          href={buildTermWhatsAppLink(st.phone, st, 'Aluno')}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-200 font-bold text-xs"
+                        >
+                          Enviar Termo WhatsApp
+                        </a>
                       )}
                       <a
                         href={buildCredentialsWhatsAppLink(st.phone, st.name, st.code, st.password)}
@@ -4494,21 +5447,27 @@ export default function App() {
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <button
-                          onClick={() => saveStudent({
-                            ...st,
-                            familyRole: 'titular',
-                            familyPlanId: reqPlan?.id || '1a_1k',
-                            familyTitularId: '',
-                            familyMembersNote: membersNote,
-                            fee: reqPlan?.fee || st.fee,
-                            paidCompetence: st.paymentStatus === 'Em dia' ? (st.paidCompetence || currentCompetence) : st.paidCompetence,
-                            familyRequest: null
-                          })}
+                          onClick={() => saveStudent(
+                            {
+                              ...st,
+                              familyRole: 'titular',
+                              familyPlanId: reqPlan?.id || '1a_1k',
+                              familyTitularId: '',
+                              familyMembersNote: membersNote,
+                              fee: reqPlan?.fee || st.fee,
+                              paidCompetence: st.paymentStatus === 'Em dia' ? (st.paidCompetence || currentCompetence) : st.paidCompetence,
+                              familyRequest: null
+                            },
+                            {
+                              type: 'PLANO_FAMILIAR',
+                              description: `aprovou ${st.name} como Titular do ${reqPlan?.name || 'Plano Familiar'}`
+                            }
+                          )}
                           className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold"
                         >
                           Aprovar como Titular (R$ {reqPlan?.fee})
                         </button>
-                        {isMaster && (
+                        {canManageAll && (
                           <button
                             onClick={() => {
                               setEditingStudent({
@@ -4526,7 +5485,13 @@ export default function App() {
                           </button>
                         )}
                         <button
-                          onClick={() => saveStudent({ ...st, familyRequest: null })}
+                          onClick={() => saveStudent(
+                            { ...st, familyRequest: null },
+                            {
+                              type: 'PLANO_FAMILIAR',
+                              description: `recusou a solicitação de Plano Familiar de ${st.name}`
+                            }
+                          )}
                           className="px-3 py-1.5 rounded-lg bg-red-950/60 text-red-300 text-xs font-bold"
                         >
                           Recusar
@@ -4611,27 +5576,39 @@ export default function App() {
                       </span>
                     ) : fin.paymentStatus === 'Em dia' ? (
                       <button
-                        onClick={() => saveStudent({
-                          ...st,
-                          paymentStatus: 'Pendente',
-                          paidCompetence: '',
-                          pendingPaymentMethod: '',
-                          lastPaymentMethod: ''
-                        })}
+                        onClick={() => saveStudent(
+                          {
+                            ...st,
+                            paymentStatus: 'Pendente',
+                            paidCompetence: '',
+                            pendingPaymentMethod: '',
+                            lastPaymentMethod: ''
+                          },
+                          {
+                            type: 'FINANCEIRO',
+                            description: `marcou mensalidade de ${st.name} (${st.code}) como Pendente`
+                          }
+                        )}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold shrink-0"
                       >
                         Em dia ✓
                       </button>
                     ) : isWaiting ? (
                       <button
-                        onClick={() => saveStudent({
-                          ...st,
-                          paymentStatus: 'Em dia',
-                          paidCompetence: currentCompetence,
-                          status: 'Ativo',
-                          lastPaymentMethod: waitMethod,
-                          pendingPaymentMethod: ''
-                        })}
+                        onClick={() => saveStudent(
+                          {
+                            ...st,
+                            paymentStatus: 'Em dia',
+                            paidCompetence: currentCompetence,
+                            status: 'Ativo',
+                            lastPaymentMethod: waitMethod,
+                            pendingPaymentMethod: ''
+                          },
+                          {
+                            type: 'FINANCEIRO',
+                            description: `aprovou pagamento (${waitMethod}) de ${st.name} (${st.code}) • R$ ${fin.chargeAmount},00`
+                          }
+                        )}
                         className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shrink-0"
                       >
                         Aprovar Pagamento
@@ -4742,11 +5719,11 @@ export default function App() {
         )}
       </div>
 
-      {/* MODAL DE EDIÇÃO DE HORÁRIO (MASTER) */}
-      {editingSchedule && isMaster && (
+      {/* MODAL DE EDIÇÃO DE HORÁRIO (MASTER & ADMIN RECEPÇÃO) */}
+      {editingSchedule && canManageAll && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
               if (!editingSchedule.time.trim() || !editingSchedule.title.trim()) return;
               const updated = schedules.map(sc =>
@@ -4759,7 +5736,10 @@ export default function App() {
                     }
                   : sc
               );
-              saveSchedules(updated);
+              await saveSchedules(
+                updated,
+                `alterou o horário para ${editingSchedule.time.trim()} — ${editingSchedule.title.trim()} (${editingSchedule.tatame})`
+              );
               setEditingSchedule(null);
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
@@ -4860,6 +5840,7 @@ export default function App() {
                 used: editingPreReg.used,
                 generatedCode: editingPreReg.generatedCode
               });
+              await recordAuditLog('PRE_CADASTRO', `${actorName} editou o pré-cadastro de ${editingPreReg.name} (${editingPreReg.token})`);
               setEditingPreReg(null);
               setConfirmDelete(false);
             }}
@@ -4928,7 +5909,7 @@ export default function App() {
                 Salvar Dados do Pré-Cadastro
               </button>
 
-              {isMaster && (!confirmDelete ? (
+              {canManageAll && (!confirmDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
@@ -4968,8 +5949,8 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE ALUNO (MASTER) */}
-      {editingStudent && isMaster && (
+      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE ALUNO (MASTER & ADMIN RECEPÇÃO) */}
+      {editingStudent && canManageAll && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <form
             onSubmit={async (e) => {
@@ -4988,16 +5969,28 @@ export default function App() {
                 editingStudent.paymentStatus === 'Em dia'
                   ? (editingStudent.paidCompetence || currentCompetence)
                   : '';
-              await saveStudent({
-                ...editingStudent,
-                age: calculateAge(editingStudent.birthDate),
-                degrees: Number(editingStudent.degrees) || 0,
-                classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
-                monthsInBelt: Number(editingStudent.monthsInBelt) || 0,
-                fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
-                dueDay: Number(editingStudent.dueDay) || 5,
-                paidCompetence: nextPaidComp
-              });
+              const previousStudent = students.find(s => s.id === editingStudent.id);
+              const beltChanged = previousStudent && previousStudent.beltId !== editingStudent.beltId;
+              const logDesc = beltChanged
+                ? `alterou a faixa de ${editingStudent.name} (${editingStudent.code}) para ${editingStudent.beltId} (graus e aulas zerados)`
+                : `atualizou a ficha do aluno ${editingStudent.name} (${editingStudent.code})`;
+
+              await saveStudent(
+                {
+                  ...editingStudent,
+                  age: calculateAge(editingStudent.birthDate) ?? editingStudent.age ?? 18,
+                  degrees: Number(editingStudent.degrees) || 0,
+                  classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
+                  monthsInBelt: Number(editingStudent.monthsInBelt) || 0,
+                  fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
+                  dueDay: Number(editingStudent.dueDay) || 5,
+                  paidCompetence: nextPaidComp
+                },
+                {
+                  type: beltChanged ? 'TROCA_FAIXA' : 'EDICAO_ALUNO',
+                  description: logDesc
+                }
+              );
               setEditingStudent(null);
               setConfirmDelete(false);
             }}
@@ -5051,20 +6044,54 @@ export default function App() {
                 </div>
               </div>
 
-              {/* REGISTRO DO TERMO DE RESPONSABILIDADE */}
-              <div className={`rounded-xl p-2.5 border text-[11px] flex items-center gap-2 ${
+              {/* REGISTRO DO TERMO DE RESPONSABILIDADE E CONDIÇÃO ESPECIAL */}
+              <div className={`rounded-xl p-2.5 border text-[11px] space-y-1.5 ${
                 editingStudent.termsAccepted
                   ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                   : 'bg-slate-950 border-slate-800 text-slate-400'
               }`}>
-                <FileText className="w-4 h-4 shrink-0" />
-                {editingStudent.termsAccepted ? (
-                  <span>
-                    <strong>Termo assinado digitalmente</strong> por {editingStudent.termsAcceptedBy || editingStudent.name} em {editingStudent.termsAcceptedAt}.
-                  </span>
-                ) : (
-                  <span>Termo de responsabilidade ainda não registrado digitalmente (cadastro antigo/manual).</span>
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 shrink-0" />
+                  {editingStudent.termsAccepted ? (
+                    <span>
+                      <strong>Termo aceito digitalmente</strong> em {editingStudent.termsAcceptedAt}.
+                    </span>
+                  ) : (
+                    <span>Termo ainda não aceito — aparecerá aviso automático no app do aluno.</span>
+                  )}
+                </div>
+                {(editingStudent.guardianFullName || editingStudent.guardianName) && (
+                  <div className="pl-6 text-slate-300">
+                    Responsável: <strong>{editingStudent.guardianFullName || editingStudent.guardianName}</strong>
+                    {editingStudent.guardianCpf ? ` • CPF: ${editingStudent.guardianCpf}` : ''}
+                    {editingStudent.guardianRg ? ` • RG: ${editingStudent.guardianRg}` : ''}
+                  </div>
                 )}
+                {editingStudent.hasSpecialCondition && (() => {
+                  const editRep = getMedicalReportState(editingStudent);
+                  return (
+                    <div className="pl-6 text-amber-200 space-y-1.5 pt-1">
+                      <div>
+                        <strong>Condição Especial:</strong> {editingStudent.specialConditionDesc || 'Informada'}
+                      </div>
+                      <div>
+                        <strong>Laudo Médico:</strong>{' '}
+                        {editRep.hasReport
+                          ? 'Anexado ✓'
+                          : editRep.isExpired
+                          ? `Prazo de 30 dias vencido (${editRep.deadlineStr})`
+                          : `Aguardando até ${editRep.deadlineStr} (${editRep.daysRemaining}d)`}
+                      </div>
+                      {editingStudent.medicalReportPhoto && (
+                        <img
+                          src={editingStudent.medicalReportPhoto}
+                          alt="Laudo médico do aluno"
+                          className="w-28 h-28 object-cover rounded-xl border border-amber-500/40"
+                        />
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* CONFIGURAÇÃO DE PLANO FAMILIAR */}
@@ -5198,7 +6225,7 @@ export default function App() {
                     value={editingStudent.birthDate || ''}
                     onChange={(e) => {
                       const birthDate = e.target.value;
-                      const age = calculateAge(birthDate);
+                      const age = calculateAge(birthDate) ?? editingStudent.age ?? 18;
                       const category = getCategoryFromAge(age, birthDate);
                       const wasKids = editingStudent.category !== 'Adultos (16+)';
                       const validBelts = getAvailableBelts(category, birthDate, age);
@@ -5349,8 +6376,12 @@ export default function App() {
                 <label className="text-slate-400 block mb-1">Responsável (se menor)</label>
                 <input
                   type="text"
-                  value={editingStudent.guardianName || ''}
-                  onChange={(e) => setEditingStudent({ ...editingStudent, guardianName: e.target.value })}
+                  value={editingStudent.guardianFullName || editingStudent.guardianName || ''}
+                  onChange={(e) => setEditingStudent({
+                    ...editingStudent,
+                    guardianName: e.target.value,
+                    guardianFullName: e.target.value
+                  })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -5428,20 +6459,27 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE PROFESSOR / ADMINISTRADOR (MASTER) */}
-      {editingProf && isMaster && (
+      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE PROFESSOR / ADMINISTRADOR (MASTER & ADMIN RECEPÇÃO) */}
+      {editingProf && canManageAll && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await saveProfessor({
-                ...editingProf,
-                role: editingProf.role || 'prof',
-                login: (editingProf.login || '').trim().toUpperCase(),
-                password: (editingProf.password || '').trim(),
-                degrees: editingProf.role === 'admin' ? 0 : (Number(editingProf.degrees) || 0),
-                photo: editingProf.photo || ''
-              });
+              const isAnyAdmin = editingProf.role === 'admin' || editingProf.role === 'reception_admin';
+              await saveProfessor(
+                {
+                  ...editingProf,
+                  role: editingProf.role || 'prof',
+                  login: (editingProf.login || '').trim().toUpperCase(),
+                  password: (editingProf.password || '').trim(),
+                  degrees: isAnyAdmin ? 0 : (Number(editingProf.degrees) || 0),
+                  photo: editingProf.photo || ''
+                },
+                {
+                  type: 'EDICAO_EQUIPE',
+                  description: `atualizou o cadastro de ${editingProf.name} (${getStaffRoleLabel(editingProf.role)})`
+                }
+              );
               setEditingProf(null);
               setConfirmDelete(false);
             }}
@@ -5449,7 +6487,7 @@ export default function App() {
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
-                <Settings className="w-4 h-4" /> Editar {editingProf.role === 'admin' ? 'Administrador' : 'Professor'}
+                <Settings className="w-4 h-4" /> Editar {getStaffRoleLabel(editingProf.role)}
               </h3>
               <button
                 type="button"
@@ -5477,7 +6515,7 @@ export default function App() {
                       accept="image/*"
                       onChange={async (e) => {
                         if (e.target.files?.[0]) {
-                          const compressed = await compressImage(e.target.files[0]);
+                          const compressed = await compressImage(e.target.files[0], 300, 0.75);
                           setEditingProf({ ...editingProf, photo: compressed });
                         }
                       }}
@@ -5496,17 +6534,20 @@ export default function App() {
                 )}
               </div>
 
-              <div>
-                <label className="text-slate-400 block mb-1">Cargo / Função</label>
-                <select
-                  value={editingProf.role || 'prof'}
-                  onChange={(e) => setEditingProf({ ...editingProf, role: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                >
-                  <option value="prof">Professor (Painel do Tatame)</option>
-                  <option value="admin">Administrador (Painel Administrativo)</option>
-                </select>
-              </div>
+              {isMaster && (
+                <div>
+                  <label className="text-slate-400 block mb-1">Cargo / Função</label>
+                  <select
+                    value={editingProf.role || 'prof'}
+                    onChange={(e) => setEditingProf({ ...editingProf, role: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="prof">Professor (Painel do Tatame)</option>
+                    <option value="admin">Administrador (Painel Administrativo)</option>
+                    <option value="reception_admin">Admin Recepção (Acesso Operacional Total Sem Senhas)</option>
+                  </select>
+                </div>
+              )}
 
               <div>
                 <label className="text-slate-400 block mb-1">Nome</label>
@@ -5557,7 +6598,7 @@ export default function App() {
 
               <div>
                 <label className="text-slate-400 block mb-1">
-                  {editingProf.role === 'admin' ? 'Função / Setor' : 'Turmas'}
+                  {(editingProf.role === 'admin' || editingProf.role === 'reception_admin') ? 'Função / Setor' : 'Turmas'}
                 </label>
                 <input
                   type="text"
@@ -5567,7 +6608,7 @@ export default function App() {
                 />
               </div>
 
-              {editingProf.role !== 'admin' && (
+              {editingProf.role !== 'admin' && editingProf.role !== 'reception_admin' && (
                 <div className="grid grid-cols-2 gap-2">
                   <div>
                     <label className="text-slate-400 block mb-1">Faixa</label>
@@ -5608,7 +6649,7 @@ export default function App() {
                   onClick={() => setConfirmDelete(true)}
                   className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> Excluir {editingProf.role === 'admin' ? 'Administrador' : 'Professor'}
+                  <Trash2 className="w-3.5 h-3.5" /> Excluir {getStaffRoleLabel(editingProf.role)}
                 </button>
               ) : (
                 <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 space-y-2 text-center">
@@ -5701,14 +6742,20 @@ export default function App() {
                   <button
                     key={method}
                     onClick={() => {
-                      saveStudent({
-                        ...manualPayStudent,
-                        paymentStatus: 'Em dia',
-                        paidCompetence: currentCompetence,
-                        status: 'Ativo',
-                        lastPaymentMethod: method,
-                        pendingPaymentMethod: ''
-                      });
+                      saveStudent(
+                        {
+                          ...manualPayStudent,
+                          paymentStatus: 'Em dia',
+                          paidCompetence: currentCompetence,
+                          status: 'Ativo',
+                          lastPaymentMethod: method,
+                          pendingPaymentMethod: ''
+                        },
+                        {
+                          type: 'BAIXA_FINANCEIRA',
+                          description: `deu baixa manual (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00`
+                        }
+                      );
                       setManualPayStudent(null);
                     }}
                     className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
