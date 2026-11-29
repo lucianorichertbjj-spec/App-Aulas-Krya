@@ -5206,7 +5206,16 @@ export default function App() {
                       if (wasKids && category === 'Adultos (16+)') {
                         beltId = 'azul';
                       }
-                      setEditingStudent({ ...editingStudent, birthDate, age, category, beltId });
+                      const beltChanged = beltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        birthDate,
+                        age,
+                        category,
+                        beltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
                     }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                   />
@@ -5223,7 +5232,14 @@ export default function App() {
                       if (wasKids && category === 'Adultos (16+)') {
                         beltId = 'azul';
                       }
-                      setEditingStudent({ ...editingStudent, category, beltId });
+                      const beltChanged = beltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        category,
+                        beltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
                     }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                   >
@@ -5239,7 +5255,16 @@ export default function App() {
                   <label className="text-slate-400 block mb-1">Faixa</label>
                   <select
                     value={editingStudent.beltId}
-                    onChange={(e) => setEditingStudent({ ...editingStudent, beltId: e.target.value })}
+                    onChange={(e) => {
+                      const nextBeltId = e.target.value;
+                      const beltChanged = nextBeltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        beltId: nextBeltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
+                    }}
                     className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"
                   >
                     {getAvailableBelts(editingStudent.category, editingStudent.birthDate, editingStudent.age).map(b => (
