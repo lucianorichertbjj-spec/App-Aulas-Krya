@@ -1177,6 +1177,8 @@ export default function App() {
   const [copiedPix, setCopiedPix] = useState(false);
 
   const [manualPayStudent, setManualPayStudent] = useState(null);
+  const [feeEditStudent, setFeeEditStudent] = useState(null);
+  const [feeEditValue, setFeeEditValue] = useState('');
 
   // ESTADOS DOS MODAIS DE EDIÇÃO E EXCLUSÃO
   const [editingStudent, setEditingStudent] = useState(null);
@@ -1267,6 +1269,7 @@ export default function App() {
       setShowFamilyReqModal(false);
       setShowInstallModal(false);
       setManualPayStudent(null);
+      setFeeEditStudent(null);
       setEditingStudent(null);
       setEditingProf(null);
       setEditingPreReg(null);
@@ -4279,7 +4282,10 @@ export default function App() {
   // =========================================================================
   const isMaster = role === 'master';
   const isReceptionAdmin = role === 'reception_admin';
+  const isStandardAdmin = role === 'admin';
   const canManageAll = isMaster || isReceptionAdmin;
+  const canEditFee = isMaster || isReceptionAdmin || isStandardAdmin;
+  const canDeletePreReg = isMaster || isReceptionAdmin || isStandardAdmin;
   const visibleStaff = canManageAll ? professors : onlyProfessors;
   const currentCompetence = getCurrentCompetence();
   const staffActorLabel = actorName;
@@ -5648,44 +5654,72 @@ export default function App() {
                         {fin.paymentStatus === 'Em dia' ? 'Liberado ✓' : fin.paymentStatus}
                       </span>
                     ) : fin.paymentStatus === 'Em dia' ? (
-                      <button
-                        onClick={() => saveStudent(
-                          {
-                            ...st,
-                            paymentStatus: 'Pendente',
-                            paidCompetence: '',
-                            pendingPaymentMethod: '',
-                            lastPaymentMethod: ''
-                          },
-                          {
-                            type: 'FINANCEIRO',
-                            description: `marcou mensalidade de ${st.name} (${st.code}) como Pendente`
-                          }
+                      <div className="flex flex-col gap-1.5 shrink-0">
+                        <button
+                          onClick={() => saveStudent(
+                            {
+                              ...st,
+                              paymentStatus: 'Pendente',
+                              paidCompetence: '',
+                              pendingPaymentMethod: '',
+                              lastPaymentMethod: ''
+                            },
+                            {
+                              type: 'FINANCEIRO',
+                              description: `marcou mensalidade de ${st.name} (${st.code}) como Pendente`
+                            }
+                          )}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold"
+                        >
+                          Em dia ✓
+                        </button>
+                        {canEditFee && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeeEditStudent(st);
+                              setFeeEditValue(String(st.fee ?? 0));
+                            }}
+                            className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold"
+                          >
+                            Alterar Valor
+                          </button>
                         )}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-bold shrink-0"
-                      >
-                        Em dia ✓
-                      </button>
+                      </div>
                     ) : isWaiting ? (
-                      <button
-                        onClick={() => saveStudent(
-                          {
-                            ...st,
-                            paymentStatus: 'Em dia',
-                            paidCompetence: currentCompetence,
-                            status: 'Ativo',
-                            lastPaymentMethod: waitMethod,
-                            pendingPaymentMethod: ''
-                          },
-                          {
-                            type: 'FINANCEIRO',
-                            description: `aprovou pagamento (${waitMethod}) de ${st.name} (${st.code}) • R$ ${fin.chargeAmount},00`
-                          }
+                      <div className="flex flex-col gap-1.5 shrink-0">
+                        <button
+                          onClick={() => saveStudent(
+                            {
+                              ...st,
+                              paymentStatus: 'Em dia',
+                              paidCompetence: currentCompetence,
+                              status: 'Ativo',
+                              lastPaymentMethod: waitMethod,
+                              pendingPaymentMethod: ''
+                            },
+                            {
+                              type: 'FINANCEIRO',
+                              description: `aprovou pagamento (${waitMethod}) de ${st.name} (${st.code}) • R$ ${fin.chargeAmount},00`
+                            }
+                          )}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black"
+                        >
+                          Aprovar Pagamento
+                        </button>
+                        {canEditFee && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeeEditStudent(st);
+                              setFeeEditValue(String(st.fee ?? 0));
+                            }}
+                            className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold"
+                          >
+                            Alterar Valor
+                          </button>
                         )}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black shrink-0"
-                      >
-                        Aprovar Pagamento
-                      </button>
+                      </div>
                     ) : (
                       <div className="flex flex-col gap-1.5 shrink-0">
                         <button
@@ -5694,6 +5728,18 @@ export default function App() {
                         >
                           Dar Baixa Manual
                         </button>
+                        {canEditFee && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeeEditStudent(st);
+                              setFeeEditValue(String(st.fee ?? 0));
+                            }}
+                            className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-[11px] font-bold"
+                          >
+                            Alterar Valor
+                          </button>
+                        )}
                         <a
                           href={buildRenewalWhatsAppLink(st, fin)}
                           target="_blank"
@@ -5791,6 +5837,60 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* MODAL PARA ALTERAR MENSALIDADE DO ALUNO (ADMIN / ADMIN RECEPÇÃO / MASTER) */}
+      {feeEditStudent && canEditFee && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const nextFee = Math.max(0, Number(feeEditValue) || 0);
+              const oldFee = Number(feeEditStudent.fee || 0);
+              await saveStudent(
+                { ...feeEditStudent, fee: nextFee },
+                {
+                  type: 'VALOR_MENSALIDADE',
+                  description: `alterou a mensalidade de ${feeEditStudent.name} (${feeEditStudent.code}) de R$ ${oldFee},00 para R$ ${nextFee},00`
+                }
+              );
+              setFeeEditStudent(null);
+              setFeeEditValue('');
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+          >
+            <h3 className="font-bold text-base text-amber-400">Alterar Valor da Mensalidade</h3>
+            <p className="text-xs text-slate-400">
+              Aluno: <strong>{feeEditStudent.name}</strong> • Atual: <strong>R$ {Number(feeEditStudent.fee || 0)},00</strong>
+            </p>
+            <div>
+              <label className="text-xs text-slate-400 block mb-1">Novo Valor (R$)</label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={feeEditValue}
+                onChange={(e) => setFeeEditValue(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-bold text-white"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => { setFeeEditStudent(null); setFeeEditValue(''); }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+              >
+                Salvar Valor
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* MODAL DE EDIÇÃO DE HORÁRIO (MASTER & ADMIN RECEPÇÃO) */}
       {editingSchedule && canManageAll && (
@@ -5982,7 +6082,7 @@ export default function App() {
                 Salvar Dados do Pré-Cadastro
               </button>
 
-              {canManageAll && (!confirmDelete ? (
+              {canDeletePreReg && (!confirmDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
