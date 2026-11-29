@@ -15,6 +15,7 @@ const SUPABASE_ANON_KEY = 'sb_publishable_ZD9Lf2vJhoTUKXs1jl971A_viY2Ql9A';
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const SCHEDULES_CLOUD_ID = '__krya_schedules__';
 const CONFIG_CLOUD_ID = '__krya_config__';
+const PREREGS_TABLE = 'Krya_preregs';
 
 // =========================================================================
 // LEITURA SEGURA DO LOCALSTORAGE E NORMALIZAÇÃO DE BUSCA
@@ -187,8 +188,9 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
 
   const now = new Date();
   const todayDay = now.getDate();
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const dueDay = Number(ref.dueDay || 5);
-  const dueLimit = dueDay + Number(toleranceDays || 0);
+  const dueLimit = Math.min(daysInMonth, dueDay + Number(toleranceDays || 0));
 
   const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
   const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue;
@@ -823,6 +825,22 @@ export default function App() {
     }, 5000);
   };
 
+  const copyWithFeedback = async (text, successMsg, onSuccessState) => {
+    if (!text) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        if (onSuccessState) onSuccessState(true);
+        if (successMsg) notifySyncError(successMsg);
+        return;
+      }
+      throw new Error('Clipboard indisponível');
+    } catch {
+      if (onSuccessState) onSuccessState(false);
+      notifySyncError('Não foi possível copiar automaticamente. Selecione e copie manualmente.');
+    }
+  };
+
   const [students, setStudents] = useState(() => safeReadStorage('krya_students_v1', INITIAL_STUDENTS));
   const [professors, setProfessors] = useState(() => safeReadStorage('krya_profs_v1', INITIAL_PROFESSORS));
   const [preRegs, setPreRegs] = useState(() => dedupePreRegs(safeReadStorage('krya_preregs_v1', INITIAL_PRE_REGS)));
@@ -1059,7 +1077,7 @@ export default function App() {
         const [stRes, prRes, preRes] = await Promise.all([
           supabase.from('krya_students').select('*'),
           supabase.from('krya_professors').select('*'),
-          supabase.from('Krya_preregs').select('*')
+          supabase.from(PREREGS_TABLE).select('*')
         ]);
 
         const firstError = stRes.error || prRes.error || preRes.error;
@@ -1137,7 +1155,7 @@ export default function App() {
           });
         }
       })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'Krya_preregs' }, (payload) => {
+      .on('postgres_changes', { event: '*', schema: 'public', table: PREREGS_TABLE }, (payload) => {
         if (payload.eventType === 'DELETE') {
           const oldToken = payload.old?.token;
           if (oldToken) setPreRegs(prev => prev.filter(x => x.token !== oldToken));
@@ -1167,7 +1185,7 @@ export default function App() {
     if (!initialUrlPreReg || !supabase) return;
 
     supabase
-      .from('Krya_preregs')
+      .from(PREREGS_TABLE)
       .select('*')
       .eq('token', initialUrlPreReg.token)
       .maybeSingle()
@@ -1233,16 +1251,30 @@ export default function App() {
   };
 
   const saveStudent = async (st) => {
+    const existing = students.find(x => x.id === st.id);
+    const mergedStudent = existing
+      ? {
+          ...existing,
+          ...st,
+          photo: st.photo || existing.photo || '',
+          pendingCheckin: st.pendingCheckin !== undefined ? st.pendingCheckin : existing.pendingCheckin,
+          attendanceHistory:
+            Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (existing.attendanceHistory?.length || 0)
+              ? st.attendanceHistory
+              : (existing.attendanceHistory || [])
+        }
+      : st;
+
     setStudents(prev => {
-      const exists = prev.some(x => x.id === st.id);
-      return exists ? prev.map(x => x.id === st.id ? st : x) : [...prev, st];
+      const exists = prev.some(x => x.id === mergedStudent.id);
+      return exists ? prev.map(x => x.id === mergedStudent.id ? mergedStudent : x) : [...prev, mergedStudent];
     });
     if (supabase) {
-      const { error } = await supabase.from('krya_students').upsert({ id: st.id, data: st });
+      const { error } = await supabase.from('krya_students').upsert({ id: mergedStudent.id, data: mergedStudent });
       if (error) {
-        const { error: fallbackError } = await supabase.from('krya_students').upsert(st);
+        const { error: fallbackError } = await supabase.from('krya_students').upsert(mergedStudent);
         if (fallbackError) {
-          notifySyncError(`Erro ao sincronizar aluno (${st.name}) com o Supabase.`);
+          notifySyncError(`Erro ao sincronizar aluno (${mergedStudent.name}) com o Supabase.`);
         }
       }
     }
@@ -1330,7 +1362,7 @@ export default function App() {
       return dedupePreRegs(updated);
     });
     if (supabase) {
-      const { error } = await supabase.from('Krya_preregs').upsert({
+      const { error } = await supabase.from(PREREGS_TABLE).upsert({
         token: normalized.token,
         name: normalized.name,
         phone: normalized.phone,
@@ -1338,7 +1370,7 @@ export default function App() {
         used: normalized.used
       });
       if (error) {
-        const { error: fallbackError } = await supabase.from('Krya_preregs').upsert({ token: normalized.token, data: normalized });
+        const { error: fallbackError } = await supabase.from(PREREGS_TABLE).upsert({ token: normalized.token, data: normalized });
         if (fallbackError) {
           notifySyncError('Erro ao sincronizar pré-cadastro com o Supabase.');
         }
@@ -1349,7 +1381,7 @@ export default function App() {
   const deletePreReg = async (token) => {
     setPreRegs(prev => prev.filter(x => x.token !== token));
     if (supabase) {
-      const { error } = await supabase.from('Krya_preregs').delete().eq('token', token);
+      const { error } = await supabase.from(PREREGS_TABLE).delete().eq('token', token);
       if (error) {
         notifySyncError('Erro ao excluir pré-cadastro no Supabase.');
       }
@@ -1464,18 +1496,30 @@ export default function App() {
 
     setSearchingRecovery(true);
     try {
-      let allStudents = students;
+      let candidates = students.filter(
+        s => s.email && s.email.trim().toLowerCase() === emailClean
+      );
 
-      if (supabase) {
-        const { data } = await supabase.from('krya_students').select('*');
+      if (candidates.length === 0 && supabase) {
+        const { data } = await supabase
+          .from('krya_students')
+          .select('*')
+          .ilike('email', emailClean);
         if (data?.length) {
-          allStudents = data.map(extractRecord).filter(Boolean);
-          setStudents(allStudents);
+          candidates = data.map(extractRecord).filter(Boolean);
+        } else {
+          const { data: allData } = await supabase.from('krya_students').select('*');
+          if (allData?.length) {
+            const parsedAll = allData.map(extractRecord).filter(Boolean);
+            setStudents(parsedAll);
+            candidates = parsedAll.filter(
+              s => s.email && s.email.trim().toLowerCase() === emailClean
+            );
+          }
         }
       }
 
-      const found = allStudents.find(s => {
-        if (!s.email || s.email.trim().toLowerCase() !== emailClean) return false;
+      const found = candidates.find(s => {
         const phoneDigits = (s.phone || '').replace(/\D/g, '');
         const last4 = phoneDigits.slice(-4);
         const matchesBirth = Boolean(s.birthDate && s.birthDate === verifierClean);
@@ -1858,10 +1902,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard?.writeText(
-                      `Krya BJJ - Login: ${completedCredentials.code} | Senha: ${completedCredentials.password}`
+                    copyWithFeedback(
+                      `Krya BJJ - Login: ${completedCredentials.code} | Senha: ${completedCredentials.password}`,
+                      'Login e senha copiados!',
+                      setCopiedCreds
                     );
-                    setCopiedCreds(true);
                     setTimeout(() => setCopiedCreds(false), 2500);
                   }}
                   className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2"
@@ -2920,8 +2965,7 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      navigator.clipboard?.writeText(pixPayload);
-                      setCopiedPix(true);
+                      copyWithFeedback(pixPayload, 'Código Pix copiado! Pague no seu banco.', setCopiedPix);
                       if (fin.paymentStatus !== 'Em dia') {
                         saveStudent({
                           ...st,
@@ -3117,8 +3161,18 @@ export default function App() {
               placeholder="Buscar aluno para chamada ou grau..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm"
+              className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2.5 text-sm"
             />
+            {search && (
+              <button
+                type="button"
+                aria-label="Limpar busca"
+                onClick={() => setSearch('')}
+                className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           <div className="space-y-3">
@@ -3627,8 +3681,18 @@ export default function App() {
                     }
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2.5 text-sm"
                   />
+                  {search && (
+                    <button
+                      type="button"
+                      aria-label="Limpar busca"
+                      onClick={() => setSearch('')}
+                      className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
                 {selectedFolder === 'professores' ? (
@@ -3755,8 +3819,9 @@ export default function App() {
                                   </a>
                                   <button
                                     type="button"
-                                    onClick={() => navigator.clipboard?.writeText(
-                                      `Krya BJJ (${isStaffAdmin ? 'Administrador' : 'Professor'}) - Login: ${prof.login} | Senha: ${prof.password}`
+                                    onClick={() => copyWithFeedback(
+                                      `Krya BJJ (${isStaffAdmin ? 'Administrador' : 'Professor'}) - Login: ${prof.login} | Senha: ${prof.password}`,
+                                      'Acesso copiado!'
                                     )}
                                     className="flex-1 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1"
                                   >
@@ -4073,7 +4138,7 @@ export default function App() {
                         Abrir Ficha do Aluno
                       </button>
                       <button
-                        onClick={() => navigator.clipboard?.writeText(link)}
+                        onClick={() => copyWithFeedback(link, 'Link de pré-cadastro copiado!')}
                         className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold flex items-center gap-1"
                       >
                         <Copy className="w-3.5 h-3.5" /> Copiar Link
@@ -4108,8 +4173,18 @@ export default function App() {
                 placeholder="Buscar aluno cadastrado por nome ou código..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm"
+                className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2.5 text-sm"
               />
+              {search && (
+                <button
+                  type="button"
+                  aria-label="Limpar busca"
+                  onClick={() => setSearch('')}
+                  className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {students
@@ -4193,8 +4268,9 @@ export default function App() {
                         Enviar Login e Senha no WhatsApp
                       </a>
                       <button
-                        onClick={() => navigator.clipboard?.writeText(
-                          `Krya BJJ - Login: ${st.code} | Senha: ${st.password}`
+                        onClick={() => copyWithFeedback(
+                          `Krya BJJ - Login: ${st.code} | Senha: ${st.password}`,
+                          'Login e senha copiados!'
                         )}
                         className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold flex items-center gap-1"
                       >
