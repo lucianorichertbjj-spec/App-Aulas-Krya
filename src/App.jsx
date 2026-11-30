@@ -519,6 +519,31 @@ function isAdultBeltId(beltId) {
   return ['azul', 'roxa', 'marrom', 'preta'].includes(beltId);
 }
 
+function getGraduationRankValue(person) {
+  const beltId = person?.beltId || 'branca';
+  const category = person?.category || '';
+  const isAdult = category === 'Adultos (16+)' || isAdultBeltId(beltId);
+
+  let beltTier = 0;
+  if (isAdult) {
+    const idx = ADULT_BELTS.findIndex(b => b.id === beltId);
+    beltTier = 100 + (idx >= 0 ? idx + 1 : 1) * 10;
+  } else {
+    const idx = KIDS_BELTS.findIndex(b => b.id === beltId);
+    beltTier = (idx >= 0 ? idx + 1 : 1) * 5;
+  }
+
+  const degrees = Number(person?.degrees) || 0;
+  const classes = Number(person?.classesInCurrentDegree) || 0;
+  return beltTier * 100000 + degrees * 1000 + classes;
+}
+
+function compareByGraduationDesc(a, b) {
+  const diff = getGraduationRankValue(b) - getGraduationRankValue(a);
+  if (diff !== 0) return diff;
+  return String(a?.name || '').localeCompare(String(b?.name || ''), 'pt-BR');
+}
+
 function getMaxDegreesForBelt(category, beltId) {
   const isAdultBelt = category === 'Adultos (16+)' || isAdultBeltId(beltId);
   if (isAdultBelt) {
@@ -4162,7 +4187,8 @@ export default function App() {
           </div>
 
           <div className="space-y-3">
-            {students
+            {[...students]
+              .sort(compareByGraduationDesc)
               .filter(s => normalizeSearchText(s.name).includes(searchNorm))
               .map(st => {
                 const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
@@ -4308,7 +4334,7 @@ export default function App() {
   const canManageAll = isMaster || isReceptionAdmin;
   const canEditFee = isMaster || isReceptionAdmin || isStandardAdmin;
   const canDeletePreReg = isMaster || isReceptionAdmin || isStandardAdmin;
-  const visibleStaff = canManageAll ? professors : onlyProfessors;
+  const visibleStaff = [...(canManageAll ? professors : onlyProfessors)].sort(compareByGraduationDesc);
   const currentCompetence = getCurrentCompetence();
   const staffActorLabel = actorName;
 
@@ -4343,9 +4369,10 @@ export default function App() {
       return (order[statusA] ?? 1) - (order[statusB] ?? 1);
     });
 
-  const adultStudents = students.filter(s => s.category === 'Adultos (16+)');
-  const kidsStudents = students.filter(s => isKidsOrJuvenilCategory(s.category));
-  const babyKidsStudents = students.filter(s => s.category === 'Baby Kids (4-6)');
+  const adultStudents = [...students.filter(s => s.category === 'Adultos (16+)')].sort(compareByGraduationDesc);
+  const kidsStudents = [...students.filter(s => isKidsOrJuvenilCategory(s.category))].sort(compareByGraduationDesc);
+  const babyKidsStudents = [...students.filter(s => s.category === 'Baby Kids (4-6)')].sort(compareByGraduationDesc);
+  const orderedRegisteredStudents = [...students].sort(compareByGraduationDesc);
 
   const folderDefinitions = [
     {
@@ -5318,7 +5345,7 @@ export default function App() {
         {activeTab === 'cadastrados' && (
           <div className="mt-2 space-y-3">
             <div className="flex items-center justify-between">
-              <h2 className="font-bold text-sm text-slate-300">Alunos Cadastrados ({students.length})</h2>
+              <h2 className="font-bold text-sm text-slate-300">Alunos Cadastrados ({orderedRegisteredStudents.length})</h2>
             </div>
 
             <div className="relative">
@@ -5342,7 +5369,7 @@ export default function App() {
               )}
             </div>
 
-            {students
+            {orderedRegisteredStudents
               .filter(s =>
                 normalizeSearchText(s.name).includes(searchNorm) ||
                 normalizeSearchText(s.code).includes(searchNorm)
