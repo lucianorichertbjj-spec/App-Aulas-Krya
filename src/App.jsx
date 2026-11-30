@@ -252,7 +252,6 @@ function parseIsoDateLocal(dateStr) {
   return new Date(parts[0], parts[1] - 1, parts[2]);
 }
 
-// CALCULA O PERÍODO DIRETO DA DATA EM QUE PAGOU ATÉ O PRÓXIMO VENCIMENTO (dueDay)
 function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountOverride = null) {
   const baseFee = Number(monthlyFee || 0);
   const paidDate = parseIsoDateLocal(paidDateStr);
@@ -665,14 +664,19 @@ function getAdultClassesPerDegree(beltId) {
 }
 
 function calculateAge(birthDateStr) {
-  if (!birthDateStr) return null;
-  const today = new Date();
-  const birth = new Date(birthDateStr + 'T12:00:00');
+  if (!birthDateStr || !String(birthDateStr).includes('-')) return null;
+  const parts = String(birthDateStr).split('-').map(Number);
+  if (parts.length < 3 || parts.some(Number.isNaN)) return null;
+  const [year, month, day] = parts;
+  const birth = new Date(year, month - 1, day);
   if (Number.isNaN(birth.getTime())) return null;
+  const today = new Date();
+  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  if (birth > todayMidnight) return null;
   let age = today.getFullYear() - birth.getFullYear();
   const m = today.getMonth() - birth.getMonth();
   if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
-  return Math.max(4, age);
+  return age >= 4 ? age : null;
 }
 
 // IDADE PELO ANO DE NASCIMENTO (NO ANO QUE COMPLETA 15 JÁ LIBERA AZUL; 16 JÁ É ADULTO)
@@ -1199,6 +1203,7 @@ export default function App() {
   const [cloudStatusMsg, setCloudStatusMsg] = useState('Sincronizando com Supabase...');
   const [loadingCloud, setLoadingCloud] = useState(true);
   const [syncAlert, setSyncAlert] = useState('');
+  const [toastMessage, setToastMessage] = useState('');
 
   const notifySyncError = (msg) => {
     setSyncAlert(msg);
@@ -1207,13 +1212,35 @@ export default function App() {
     }, 5000);
   };
 
+  const notifyInfoToast = (msg) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage(prev => (prev === msg ? '' : prev));
+    }, 3500);
+  };
+
+  const renderFeedbackBanners = () => (
+    <>
+      {toastMessage && (
+        <div className="bg-emerald-950/80 border border-emerald-500/60 text-emerald-200 rounded-2xl p-3 text-xs font-semibold">
+          {toastMessage}
+        </div>
+      )}
+      {syncAlert && (
+        <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
+          {syncAlert}
+        </div>
+      )}
+    </>
+  );
+
   const copyWithFeedback = async (text, successMsg, onSuccessState) => {
     if (!text) return;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(text);
         if (onSuccessState) onSuccessState(true);
-        if (successMsg) notifySyncError(successMsg);
+        if (successMsg) notifyInfoToast(successMsg);
         return;
       }
       throw new Error('Clipboard indisponível');
@@ -1240,6 +1267,7 @@ export default function App() {
   auditLogsRef.current = auditLogs;
 
   const auditQueueRef = useRef(Promise.resolve());
+  const studentSaveQueueRef = useRef(Promise.resolve());
 
   // HORÁRIO SELECIONADO (NO PAINEL DO ALUNO, PROFESSOR E ADMIN)
   const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
@@ -1465,11 +1493,10 @@ export default function App() {
   };
 
   const handleBackToFolders = () => {
+    setSelectedFolder(null);
+    setSearch('');
     if (window.history.state?.kryaFolder) {
-      window.history.back();
-    } else {
-      setSelectedFolder(null);
-      setSearch('');
+      window.history.replaceState({ kryaTab: activeTab, kryaFolder: null }, '');
     }
   };
 
@@ -1752,31 +1779,37 @@ export default function App() {
     }
   };
 
-  const saveStudent = async (st, auditMeta = null) => {
-    const existing = studentsRef.current.find(x => x.id === st.id);
-    const wasExisting = Boolean(existing);
-    const mergedStudent = buildMergedStudent(existing, st);
+  const saveStudent = (st, auditMeta = null) => {
+    studentSaveQueueRef.current = studentSaveQueueRef.current.then(async () => {
+      const existing = studentsRef.current.find(x => x.id === st.id);
+      const wasExisting = Boolean(existing);
+      const mergedStudent = buildMergedStudent(existing, st);
 
-    setStudents(prev => {
-      const exists = prev.some(x => x.id === mergedStudent.id);
-      return exists ? prev.map(x => x.id === mergedStudent.id ? mergedStudent : x) : [...prev, mergedStudent];
-    });
+      const nextList = studentsRef.current.some(x => x.id === mergedStudent.id)
+        ? studentsRef.current.map(x => x.id === mergedStudent.id ? mergedStudent : x)
+        : [...studentsRef.current, mergedStudent];
 
-    if (supabase) {
-      const { error } = await supabase.from('krya_students').upsert({ id: mergedStudent.id, data: mergedStudent });
-      if (error) {
-        const { error: fallbackError } = await supabase.from('krya_students').upsert(mergedStudent);
-        if (fallbackError) {
-          notifySyncError(`Erro ao sincronizar aluno (${mergedStudent.name}): ${fallbackError.message || error.message}`);
+      studentsRef.current = nextList;
+      setStudents(nextList);
+
+      if (supabase) {
+        const { error } = await supabase.from('krya_students').upsert({ id: mergedStudent.id, data: mergedStudent });
+        if (error) {
+          const { error: fallbackError } = await supabase.from('krya_students').upsert(mergedStudent);
+          if (fallbackError) {
+            notifySyncError(`Erro ao sincronizar aluno (${mergedStudent.name}): ${fallbackError.message || error.message}`);
+          }
         }
       }
-    }
 
-    if (auditMeta?.description) {
-      await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
-    } else if (!wasExisting) {
-      await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
-    }
+      if (auditMeta?.description) {
+        await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
+      } else if (!wasExisting) {
+        await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
+      }
+    });
+
+    return studentSaveQueueRef.current;
   };
 
   const deleteStudent = async (studentId) => {
@@ -2666,7 +2699,7 @@ export default function App() {
                   </>
                 ) : (
                   <p className="text-[11px] text-amber-300 mt-1">
-                    Informe a data de nascimento para identificar a categoria e os campos obrigatórios.
+                    Informe uma data de nascimento válida (mínimo 4 anos, sem data futura) para identificar a categoria.
                   </p>
                 )}
               </div>
@@ -3509,11 +3542,7 @@ export default function App() {
         </div>
 
         <div className="max-w-md mx-auto p-4 space-y-4">
-          {syncAlert && (
-            <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
-              {syncAlert}
-            </div>
-          )}
+          {renderFeedbackBanners()}
 
           {!isAppInstalled && (
             <button
@@ -4250,11 +4279,7 @@ export default function App() {
         </div>
 
         <div className="max-w-lg mx-auto p-4 space-y-4">
-          {syncAlert && (
-            <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
-              {syncAlert}
-            </div>
-          )}
+          {renderFeedbackBanners()}
 
           {/* INSTALAÇÃO DO APP / PASSO A PASSO NO iPHONE AO ACESSAR PELO LINK */}
           {!isAppInstalled && (
@@ -4801,11 +4826,7 @@ export default function App() {
       </div>
 
       <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
-        {syncAlert && (
-          <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
-            {syncAlert}
-          </div>
-        )}
+        {renderFeedbackBanners()}
 
         {renderBirthdayBanner(true)}
 
