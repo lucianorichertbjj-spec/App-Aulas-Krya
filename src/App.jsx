@@ -97,6 +97,22 @@ function isValidPasswordInput(pass = '') {
   return String(pass).trim().length >= 4;
 }
 
+function calculateExactAgeFromBirthDate(birthDateStr) {
+  if (!birthDateStr || !String(birthDateStr).includes('-')) return null;
+  const parts = String(birthDateStr).split('-').map(Number);
+  if (parts.length < 3 || parts.some(Number.isNaN)) return null;
+  const [year, month, day] = parts;
+  const birth = new Date(year, month - 1, day);
+  if (Number.isNaN(birth.getTime())) return null;
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
+    age--;
+  }
+  return age >= 0 ? age : null;
+}
+
 // =========================================================================
 // PRAZO DE 30 DIAS PARA ENVIO DO LAUDO MÉDICO (CONDIÇÃO ESPECIAL)
 // =========================================================================
@@ -1079,10 +1095,10 @@ const INITIAL_STUDENTS = [
 ];
 
 const INITIAL_PROFESSORS = [
-  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', beltId: 'preta', degrees: 1, classes: 'Adultos, Kids & Baby Kids', photo: '' },
-  { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', photo: '' },
-  { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' },
-  { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
+  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 1, classes: 'Adultos, Kids & Baby Kids', photo: '' },
+  { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', birthDate: '', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', photo: '' },
+  { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' },
+  { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
 ];
 
 const INITIAL_PRE_REGS = [
@@ -1256,6 +1272,12 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [financeFilter, setFinanceFilter] = useState('todos');
 
+  // MODAL DO PRÓPRIO PROFESSOR (FOTO, NOME E DATA DE NASCIMENTO)
+  const [showProfProfileModal, setShowProfProfileModal] = useState(false);
+  const [profProfileName, setProfProfileName] = useState('');
+  const [profProfileBirthDate, setProfProfileBirthDate] = useState('');
+  const [profProfilePhoto, setProfProfilePhoto] = useState('');
+
   // ESTADOS DE RECUPERAÇÃO DE SENHA (COM CONFIRMAÇÃO DE NASCIMENTO OU FINAL DO WHATSAPP)
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
@@ -1420,6 +1442,7 @@ export default function App() {
       setShowForgotModal(false);
       setShowFamilyReqModal(false);
       setShowInstallModal(false);
+      setShowProfProfileModal(false);
       setManualPayStudent(null);
       setFeeEditStudent(null);
       setCreditModalStudent(null);
@@ -1817,10 +1840,16 @@ export default function App() {
       ? {
           ...existing,
           ...prof,
+          birthDate: prof.birthDate !== undefined ? prof.birthDate : (existing.birthDate || ''),
           adminPermissions: getNormalizedAdminPermissions(prof),
           photo: prof.photo !== undefined ? prof.photo : (existing.photo || '')
         }
-      : { ...prof, adminPermissions: getNormalizedAdminPermissions(prof), photo: prof.photo || '' };
+      : {
+          ...prof,
+          birthDate: prof.birthDate || '',
+          adminPermissions: getNormalizedAdminPermissions(prof),
+          photo: prof.photo || ''
+        };
 
     setProfessors(prev => {
       const exists = prev.some(x => x.id === mergedProf.id);
@@ -3874,6 +3903,7 @@ export default function App() {
             <div className="space-y-2.5">
               {onlyProfessors.map(prof => {
                 const pb = ADULT_BELTS.find(b => b.id === prof.beltId) || ADULT_BELTS[4];
+                const profAge = calculateExactAgeFromBirthDate(prof.birthDate);
                 return (
                   <div key={prof.id} className="flex items-center gap-3 bg-slate-950 p-2.5 rounded-2xl border border-slate-800">
                     {prof.photo ? (
@@ -3884,7 +3914,12 @@ export default function App() {
                       </div>
                     )}
                     <div className="flex-1 min-w-0">
-                      <div className="font-bold text-sm text-white truncate">{prof.name}</div>
+                      <div className="font-bold text-sm text-white truncate">
+                        {prof.name}
+                        {profAge !== null && (
+                          <span className="text-xs font-semibold text-amber-300 ml-1.5">• {profAge} anos</span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400 truncate">{prof.classes}</div>
                       <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-slate-800 text-amber-300">
                         Faixa {pb.name} • {prof.degrees}º Grau
@@ -4166,32 +4201,105 @@ export default function App() {
   // =========================================================================
   if (role === 'prof') {
     const profLabel = actorName;
+    const myBirthAge = calculateExactAgeFromBirthDate(currentProfessor?.birthDate);
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
         <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
-          <div className="flex items-center gap-2.5">
-            <img
-              src="/logo-krya.jpg"
-              alt="Krya BJJ"
-              className="w-9 h-9 rounded-xl object-contain bg-black border border-emerald-500/30 p-0.5 shrink-0"
-            />
-            <span className="font-bold text-sm">
+          <div className="flex items-center gap-2.5 min-w-0">
+            {currentProfessor?.photo ? (
+              <img
+                src={currentProfessor.photo}
+                alt={profLabel}
+                className="w-9 h-9 rounded-xl object-cover border border-emerald-500/30 shrink-0"
+              />
+            ) : (
+              <img
+                src="/logo-krya.jpg"
+                alt="Krya BJJ"
+                className="w-9 h-9 rounded-xl object-contain bg-black border border-emerald-500/30 p-0.5 shrink-0"
+              />
+            )}
+            <span className="font-bold text-sm truncate">
               {currentProfessor ? `Tatame • ${currentProfessor.name}` : 'Tatame • Professor'}
             </span>
           </div>
-          <button
-            onClick={handleLogout}
-            className="flex items-center gap-1 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sair
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {currentProfessor && (
+              <button
+                type="button"
+                onClick={() => {
+                  setProfProfileName(currentProfessor.name || '');
+                  setProfProfileBirthDate(currentProfessor.birthDate || '');
+                  setProfProfilePhoto(currentProfessor.photo || '');
+                  setShowProfProfileModal(true);
+                }}
+                className="flex items-center gap-1 text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold px-2.5 py-1.5 rounded-lg"
+              >
+                <Settings className="w-3.5 h-3.5" /> Meu Perfil
+              </button>
+            )}
+            <button
+              onClick={handleLogout}
+              className="flex items-center gap-1 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sair
+            </button>
+          </div>
         </div>
 
         <div className="max-w-lg mx-auto p-4 space-y-4">
           {syncAlert && (
             <div className="bg-red-950/80 border border-red-600/60 text-red-200 rounded-2xl p-3 text-xs">
               {syncAlert}
+            </div>
+          )}
+
+          {/* INSTALAÇÃO DO APP / PASSO A PASSO NO iPHONE AO ACESSAR PELO LINK */}
+          {!isAppInstalled && (
+            <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span>Instalar App da Krya BJJ</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleInstallClick}
+                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shrink-0 transition"
+                >
+                  {isIOS ? 'Ver Passo a Passo' : 'Instalar App'}
+                </button>
+              </div>
+              {isIOS && (
+                <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-2.5 text-[11px] text-slate-300 leading-relaxed space-y-1">
+                  <div className="font-bold text-amber-300">Como instalar no iPhone (Safari):</div>
+                  <div>1. Toque em <strong>Compartilhar</strong> (ícone com seta para cima) na barra do Safari.</div>
+                  <div>2. Role e toque em <strong>Adicionar à Tela de Início</strong>.</div>
+                  <div>3. Toque em <strong>Adicionar</strong> para fixar o app da Krya BJJ.</div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* AVISO SE A DATA DE NASCIMENTO DO PROFESSOR AINDA NÃO FOI PREENCHIDA */}
+          {currentProfessor && !currentProfessor.birthDate && (
+            <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3.5 flex items-center justify-between gap-3">
+              <div className="text-xs text-amber-200 leading-relaxed">
+                <strong>Data de nascimento pendente:</strong> adicione sua data de nascimento no perfil para exibir sua idade ({myBirthAge !== null ? `${myBirthAge} anos` : 'calculada na hora'}) aos alunos.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setProfProfileName(currentProfessor.name || '');
+                  setProfProfileBirthDate(currentProfessor.birthDate || '');
+                  setProfProfilePhoto(currentProfessor.photo || '');
+                  setShowProfProfileModal(true);
+                }}
+                className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shrink-0"
+              >
+                Preencher
+              </button>
             </div>
           )}
 
@@ -4426,6 +4534,124 @@ export default function App() {
               })}
           </div>
         </div>
+
+        {/* MODAL DE EDIÇÃO DO PRÓPRIO PERFIL DO PROFESSOR */}
+        {showProfProfileModal && currentProfessor && (
+          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!profProfileName.trim()) return;
+                const cleanBirth = profProfileBirthDate || '';
+                const computedAge = calculateExactAgeFromBirthDate(cleanBirth);
+                await saveProfessor(
+                  {
+                    ...currentProfessor,
+                    name: profProfileName.trim(),
+                    birthDate: cleanBirth,
+                    photo: profProfilePhoto || ''
+                  },
+                  {
+                    type: 'PERFIL_PROFESSOR',
+                    description: `atualizou o próprio perfil (${profProfileName.trim()}${computedAge !== null ? ` • ${computedAge} anos` : ''})`
+                  }
+                );
+                setShowProfProfileModal(false);
+              }}
+              className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-base text-amber-400">Meu Perfil de Professor</h3>
+                <button
+                  type="button"
+                  onClick={() => setShowProfProfileModal(false)}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  {profProfilePhoto ? (
+                    <img src={profProfilePhoto} alt={profProfileName} className="w-12 h-12 rounded-full object-cover shrink-0" />
+                  ) : (
+                    <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400 shrink-0">
+                      {(profProfileName || 'P')[0]}
+                    </div>
+                  )}
+                  <label className="cursor-pointer min-w-0 text-xs">
+                    <span className="text-amber-400 font-bold block">Adicionar / trocar foto</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        if (e.target.files?.[0]) {
+                          setProfProfilePhoto(await compressImage(e.target.files[0], 300, 0.75));
+                        }
+                      }}
+                      className="block text-[11px] text-slate-400 mt-0.5 w-full"
+                    />
+                  </label>
+                </div>
+                {profProfilePhoto && (
+                  <button
+                    type="button"
+                    onClick={() => setProfProfilePhoto('')}
+                    className="text-xs text-red-400 hover:text-red-300 shrink-0"
+                  >
+                    Remover
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-2.5 text-xs">
+                <div>
+                  <label className="text-slate-400 block mb-1">Nome *</label>
+                  <input
+                    type="text"
+                    required
+                    value={profProfileName}
+                    onChange={(e) => setProfProfileName(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Data de Nascimento (exibida como idade aos alunos)</label>
+                  <input
+                    type="date"
+                    value={profProfileBirthDate}
+                    onChange={(e) => setProfProfileBirthDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                  {profProfileBirthDate && calculateExactAgeFromBirthDate(profProfileBirthDate) !== null && (
+                    <p className="text-[11px] text-emerald-400 mt-1">
+                      Idade calculada: <strong>{calculateExactAgeFromBirthDate(profProfileBirthDate)} anos</strong>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowProfProfileModal(false)}
+                  className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+                >
+                  Salvar Perfil
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+        {renderInstallModal()}
       </div>
     );
   }
@@ -4950,6 +5176,7 @@ export default function App() {
                                   setEditingProf({
                                     ...prof,
                                     role: prof.role || 'prof',
+                                    birthDate: prof.birthDate || '',
                                     adminPermissions: getNormalizedAdminPermissions(prof),
                                     photo: prof.photo || ''
                                   });
@@ -5030,6 +5257,7 @@ export default function App() {
                                       setEditingProf({
                                         ...prof,
                                         role: prof.role || 'prof',
+                                        birthDate: prof.birthDate || '',
                                         adminPermissions: getNormalizedAdminPermissions(prof),
                                         photo: prof.photo || ''
                                       });
@@ -5085,6 +5313,7 @@ export default function App() {
                             role: newProfRole,
                             login,
                             password,
+                            birthDate: '',
                             beltId: isAnyAdmin ? 'preta' : newProfBelt,
                             degrees: isAnyAdmin ? 0 : Number(newProfDegrees),
                             classes:
@@ -7074,6 +7303,7 @@ export default function App() {
                   role: editingProf.role || 'prof',
                   login: (editingProf.login || '').trim().toUpperCase(),
                   password: (editingProf.password || '').trim(),
+                  birthDate: editingProf.birthDate || '',
                   degrees: isAnyAdmin ? 0 : (Number(editingProf.degrees) || 0),
                   adminPermissions: nextPerms,
                   photo: editingProf.photo || ''
@@ -7161,6 +7391,21 @@ export default function App() {
                   onChange={(e) => setEditingProf({ ...editingProf, name: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Data de Nascimento</label>
+                <input
+                  type="date"
+                  value={editingProf.birthDate || ''}
+                  onChange={(e) => setEditingProf({ ...editingProf, birthDate: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+                {editingProf.birthDate && calculateExactAgeFromBirthDate(editingProf.birthDate) !== null && (
+                  <span className="text-[11px] text-emerald-400 mt-1 block">
+                    Idade exibida aos alunos: {calculateExactAgeFromBirthDate(editingProf.birthDate)} anos
+                  </span>
+                )}
               </div>
 
               <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-2">
