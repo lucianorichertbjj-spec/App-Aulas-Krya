@@ -252,6 +252,7 @@ function parseIsoDateLocal(dateStr) {
   return new Date(parts[0], parts[1] - 1, parts[2]);
 }
 
+// CALCULA O CRÉDITO CONSIDERANDO QUE O PAGAMENTO CHEIO COBRE 1 MÊS INTEIRO
 function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountOverride = null) {
   const baseFee = Number(monthlyFee || 0);
   const paidDate = parseIsoDateLocal(paidDateStr);
@@ -262,6 +263,7 @@ function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountO
       proportionalAmount: 0,
       creditAmount: 0,
       nextDueDateStr: '',
+      paidThroughStr: '',
       paidAmount: Number(paidAmountOverride ?? baseFee) || 0
     };
   }
@@ -270,15 +272,32 @@ function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountO
     ? Math.max(0, Number(paidAmountOverride) || 0)
     : baseFee;
 
-  const prop = calculateProportionalFee(baseFee, dueDay, paidDate);
-  const creditAmount = Math.max(0, paidAmount - prop.amount);
+  const targetDue = Math.min(28, Math.max(1, Number(dueDay || 5)));
+
+  // Data em que 1 mês cheio termina (mesmo dia no mês seguinte)
+  const fullMonthEndYear = paidDate.getMonth() === 11 ? paidDate.getFullYear() + 1 : paidDate.getFullYear();
+  const fullMonthEndMonth = (paidDate.getMonth() + 1) % 12;
+  const fullMonthEndDays = new Date(fullMonthEndYear, fullMonthEndMonth + 1, 0).getDate();
+  const fullMonthEnd = new Date(fullMonthEndYear, fullMonthEndMonth, Math.min(paidDate.getDate(), fullMonthEndDays));
+
+  // Vencimento escolhido no mês seguinte ao pagamento
+  const nextMonthMaxDays = new Date(fullMonthEndYear, fullMonthEndMonth + 1, 0).getDate();
+  const alignedDue = new Date(fullMonthEndYear, fullMonthEndMonth, Math.min(targetDue, nextMonthMaxDays));
+
+  const diffDays = Math.max(1, Math.round((alignedDue.getTime() - paidDate.getTime()) / (1000 * 60 * 60 * 24)));
+  const proportionalAmount = diffDays >= 30
+    ? baseFee
+    : Math.max(1, Math.round((baseFee * diffDays) / 30));
+
+  const creditAmount = Math.max(0, paidAmount - proportionalAmount);
 
   return {
     valid: true,
-    days: prop.days,
-    proportionalAmount: prop.amount,
+    days: diffDays,
+    proportionalAmount,
     creditAmount,
-    nextDueDateStr: prop.nextDueDateStr,
+    nextDueDateStr: alignedDue.toLocaleDateString('pt-BR'),
+    paidThroughStr: fullMonthEnd.toLocaleDateString('pt-BR'),
     paidAmount
   };
 }
@@ -6373,10 +6392,10 @@ export default function App() {
               {creditCalcPreview?.valid && (
                 <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
                   <div className="text-slate-300">
-                    Próx. vencimento: <strong className="text-amber-300">{creditCalcPreview.nextDueDateStr}</strong> ({creditCalcPreview.days} dias)
+                    1 mês cheio até: <strong className="text-white">{creditCalcPreview.paidThroughStr}</strong> • Venc. alinhado: <strong className="text-amber-300">{creditCalcPreview.nextDueDateStr}</strong> ({creditCalcPreview.days} dias)
                   </div>
                   <div className="text-slate-300">
-                    Proporcional até o vencimento: <strong className="text-white">R$ {creditCalcPreview.proportionalAmount},00</strong>
+                    Valor do período até o vencimento: <strong className="text-white">R$ {creditCalcPreview.proportionalAmount},00</strong>
                   </div>
                   <div className="text-emerald-400 font-bold">
                     Excedente calculado (crédito): R$ {creditCalcPreview.creditAmount},00
@@ -7150,7 +7169,7 @@ export default function App() {
                     {editCalc.valid && (
                       <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-2.5 space-y-1 text-[11px]">
                         <div className="text-slate-300">
-                          Até venc. dia {editingStudent.dueDay || 5} ({editCalc.nextDueDateStr} • {editCalc.days}d):{' '}
+                          1 mês cheio até <strong>{editCalc.paidThroughStr}</strong> • Venc. dia {editingStudent.dueDay || 5} ({editCalc.nextDueDateStr} • {editCalc.days}d):{' '}
                           <strong className="text-white">R$ {editCalc.proportionalAmount},00</strong>
                         </div>
                         <div className="flex items-center justify-between gap-2">
