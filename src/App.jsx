@@ -280,9 +280,20 @@ function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountO
   const fullMonthEndDays = new Date(fullMonthEndYear, fullMonthEndMonth + 1, 0).getDate();
   const fullMonthEnd = new Date(fullMonthEndYear, fullMonthEndMonth, Math.min(paidDate.getDate(), fullMonthEndDays));
 
-  // Vencimento escolhido no mês seguinte ao pagamento
-  const nextMonthMaxDays = new Date(fullMonthEndYear, fullMonthEndMonth + 1, 0).getDate();
-  const alignedDue = new Date(fullMonthEndYear, fullMonthEndMonth, Math.min(targetDue, nextMonthMaxDays));
+  // Se o dia do pagamento já passou do dueDay no mês do pagamento, o vencimento do ciclo
+  // cai no mês seguinte ao término do mês cheio; caso contrário, no mesmo mês do término.
+  let dueYear = fullMonthEndYear;
+  let dueMonth = fullMonthEndMonth;
+  if (paidDate.getDate() > targetDue) {
+    dueMonth += 1;
+    if (dueMonth > 11) {
+      dueMonth = 0;
+      dueYear += 1;
+    }
+  }
+
+  const dueMonthMaxDays = new Date(dueYear, dueMonth + 1, 0).getDate();
+  const alignedDue = new Date(dueYear, dueMonth, Math.min(targetDue, dueMonthMaxDays));
 
   const diffDays = Math.max(1, Math.round((alignedDue.getTime() - paidDate.getTime()) / (1000 * 60 * 60 * 24)));
   const proportionalAmount = diffDays >= 30
