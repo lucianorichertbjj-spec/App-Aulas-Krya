@@ -460,6 +460,7 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
     isProportional: rawChargeInfo.isProportional,
     nextDueDateStr: rawChargeInfo.nextDueDateStr,
     lastPaidDate: ref.lastPaidDate || '',
+    lastPaidAmount: ref.lastPaidAmount ?? '',
     isBlocked,
     isOverdue,
     medicalReportExpired: reportState.isExpired,
@@ -951,6 +952,7 @@ const INITIAL_STUDENTS = [
     fee: 185,
     creditBalance: 0,
     lastPaidDate: '',
+    lastPaidAmount: '',
     paymentStatus: 'Em dia',
     paidCompetence: getCurrentCompetence(),
     pendingPaymentMethod: '',
@@ -995,6 +997,7 @@ const INITIAL_STUDENTS = [
     fee: 185,
     creditBalance: 0,
     lastPaidDate: '',
+    lastPaidAmount: '',
     paymentStatus: 'Pendente',
     paidCompetence: '',
     pendingPaymentMethod: '',
@@ -1039,6 +1042,7 @@ const INITIAL_STUDENTS = [
     fee: 185,
     creditBalance: 0,
     lastPaidDate: '',
+    lastPaidAmount: '',
     paymentStatus: 'Em dia',
     paidCompetence: getCurrentCompetence(),
     pendingPaymentMethod: '',
@@ -1083,6 +1087,7 @@ const INITIAL_STUDENTS = [
     fee: 200,
     creditBalance: 0,
     lastPaidDate: '',
+    lastPaidAmount: '',
     paymentStatus: 'Pendente',
     paidCompetence: '',
     pendingPaymentMethod: '',
@@ -1996,6 +2001,7 @@ export default function App() {
       fee: config.adultFee,
       creditBalance: 0,
       lastPaidDate: '',
+      lastPaidAmount: '',
       paymentStatus: 'Pendente',
       paidCompetence: '',
       pendingPaymentMethod: '',
@@ -2237,6 +2243,7 @@ export default function App() {
         fee,
         creditBalance: 0,
         lastPaidDate: '',
+        lastPaidAmount: '',
         paymentStatus: 'Pendente',
         paidCompetence: '',
         pendingPaymentMethod: '',
@@ -6134,7 +6141,7 @@ export default function App() {
                               onClick={() => {
                                 setCreditModalStudent(st);
                                 setCreditPaidDate(st.lastPaidDate || '');
-                                setCreditPaidAmount(String(st.fee ?? 0));
+                                setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0));
                                 setCreditBalanceInput(String(st.creditBalance ?? 0));
                               }}
                               className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-bold"
@@ -6189,7 +6196,7 @@ export default function App() {
                               onClick={() => {
                                 setCreditModalStudent(st);
                                 setCreditPaidDate(st.lastPaidDate || '');
-                                setCreditPaidAmount(String(st.fee ?? 0));
+                                setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0));
                                 setCreditBalanceInput(String(st.creditBalance ?? 0));
                               }}
                               className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-bold"
@@ -6226,7 +6233,7 @@ export default function App() {
                               onClick={() => {
                                 setCreditModalStudent(st);
                                 setCreditPaidDate(st.lastPaidDate || '');
-                                setCreditPaidAmount(String(st.fee ?? 0));
+                                setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0));
                                 setCreditBalanceInput(String(st.creditBalance ?? 0));
                               }}
                               className="px-3 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 text-[11px] font-bold"
@@ -6340,15 +6347,17 @@ export default function App() {
             onSubmit={async (e) => {
               e.preventDefault();
               const nextCredit = Math.max(0, Number(creditBalanceInput) || 0);
+              const parsedPaidAmount = creditPaidAmount === '' ? '' : Math.max(0, Number(creditPaidAmount) || 0);
               await saveStudent(
                 {
                   ...creditModalStudent,
                   lastPaidDate: creditPaidDate || '',
+                  lastPaidAmount: parsedPaidAmount,
                   creditBalance: nextCredit
                 },
                 {
                   type: 'CREDITO_MENSALIDADE',
-                  description: `registrou pagamento em ${creditPaidDate || 'sem data'} e definiu crédito de R$ ${nextCredit},00 para ${creditModalStudent.name} (${creditModalStudent.code})`
+                  description: `registrou pagamento em ${creditPaidDate || 'sem data'}${parsedPaidAmount !== '' ? ` (valor pago: R$ ${parsedPaidAmount},00)` : ''} e definiu crédito de R$ ${nextCredit},00 para ${creditModalStudent.name} (${creditModalStudent.code})`
                 }
               );
               setCreditModalStudent(null);
@@ -6382,10 +6391,11 @@ export default function App() {
               </div>
 
               <div>
-                <label className="text-slate-400 block mb-1">Valor Pago na Data (R$)</label>
+                <label className="text-slate-400 block mb-1">Quanto o Aluno Pagou na Data (R$)</label>
                 <input
                   type="number"
                   min={0}
+                  placeholder={`Ex.: ${Number(creditModalStudent.fee || 0)}`}
                   value={creditPaidAmount}
                   onChange={(e) => setCreditPaidAmount(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
@@ -6401,20 +6411,23 @@ export default function App() {
                     Proporcional até o vencimento: <strong className="text-white">R$ {creditCalcPreview.proportionalAmount},00</strong>
                   </div>
                   <div className="text-emerald-400 font-bold">
-                    Excedente calculado (crédito): R$ {creditCalcPreview.creditAmount},00
+                    Excedente calculado (pago R$ {creditCalcPreview.paidAmount},00): R$ {creditCalcPreview.creditAmount},00
                   </div>
                   <button
                     type="button"
-                    onClick={() => setCreditBalanceInput(String(creditCalcPreview.creditAmount))}
+                    onClick={() => {
+                      const currentSaldo = Math.max(0, Number(creditBalanceInput) || 0);
+                      setCreditBalanceInput(String(currentSaldo + creditCalcPreview.creditAmount));
+                    }}
                     className="w-full mt-1 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-[11px]"
                   >
-                    Aplicar Crédito Calculado (R$ {creditCalcPreview.creditAmount},00)
+                    Somar Excedente (+R$ {creditCalcPreview.creditAmount}) ao Crédito
                   </button>
                 </div>
               )}
 
               <div>
-                <label className="text-slate-400 block mb-1">Crédito Acumulado p/ Abater Próxima Mensalidade (R$)</label>
+                <label className="text-slate-400 block mb-1">Crédito Total p/ Abater Próxima Mensalidade (R$)</label>
                 <input
                   type="number"
                   min={0}
@@ -6770,6 +6783,9 @@ export default function App() {
                   fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
                   creditBalance: editingStudent.familyRole === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
                   lastPaidDate: editingStudent.lastPaidDate || '',
+                  lastPaidAmount: editingStudent.lastPaidAmount === '' || editingStudent.lastPaidAmount === undefined
+                    ? ''
+                    : Math.max(0, Number(editingStudent.lastPaidAmount) || 0),
                   dueDay: Number(editingStudent.dueDay) || 5,
                   paidCompetence: nextPaidComp
                 },
@@ -7137,12 +7153,17 @@ export default function App() {
                 </div>
               </div>
 
-              {/* DATA EM QUE PAGOU & CRÉDITO PARA O MÊS SEGUINTE */}
+              {/* DATA EM QUE PAGOU, VALOR PAGO & CRÉDITO PARA O MÊS SEGUINTE */}
               {editingStudent.familyRole !== 'dependente' && (() => {
+                const paidAmtField =
+                  editingStudent.lastPaidAmount === '' || editingStudent.lastPaidAmount === undefined
+                    ? Number(editingStudent.fee || 0)
+                    : Number(editingStudent.lastPaidAmount || 0);
                 const editCalc = calculateCreditFromPayment(
                   editingStudent.fee,
                   editingStudent.dueDay,
-                  editingStudent.lastPaidDate || ''
+                  editingStudent.lastPaidDate || '',
+                  paidAmtField
                 );
                 return (
                   <div className="bg-slate-950 border border-emerald-500/30 rounded-xl p-3 space-y-2">
@@ -7158,35 +7179,50 @@ export default function App() {
                         />
                       </div>
                       <div>
-                        <label className="text-slate-400 block mb-1">Crédito p/ Próx. Mês (R$)</label>
+                        <label className="text-slate-400 block mb-1">Valor Pago na Data (R$)</label>
                         <input
                           type="number"
                           min={0}
-                          value={editingStudent.creditBalance ?? 0}
-                          onChange={(e) => setEditingStudent({ ...editingStudent, creditBalance: e.target.value })}
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold text-emerald-400"
+                          placeholder={`Ex.: ${Number(editingStudent.fee || 0)}`}
+                          value={editingStudent.lastPaidAmount ?? ''}
+                          onChange={(e) => setEditingStudent({ ...editingStudent, lastPaidAmount: e.target.value })}
+                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-sm"
                         />
                       </div>
                     </div>
 
+                    <div>
+                      <label className="text-slate-400 block mb-1">Crédito Total p/ Próx. Mês (R$)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={editingStudent.creditBalance ?? 0}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, creditBalance: e.target.value })}
+                        className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-2 text-sm font-bold text-emerald-400"
+                      />
+                    </div>
+
                     {editCalc.valid && (
-                      <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-2.5 space-y-1 text-[11px]">
+                      <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-2.5 space-y-1.5 text-[11px]">
                         <div className="text-slate-300">
                           Até venc. dia {editingStudent.dueDay || 5} ({editCalc.nextDueDateStr} • {editCalc.days}d):{' '}
                           <strong className="text-white">R$ {editCalc.proportionalAmount},00</strong>
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-emerald-300 font-semibold">
-                            Excedente se pagou cheio: R$ {editCalc.creditAmount},00
-                          </span>
+                        <div className="text-slate-300">
+                          Pago informado: <strong className="text-amber-300">R$ {editCalc.paidAmount},00</strong> • Excedente: <strong className="text-emerald-300">R$ {editCalc.creditAmount},00</strong>
+                        </div>
+                        {editCalc.creditAmount > 0 && (
                           <button
                             type="button"
-                            onClick={() => setEditingStudent({ ...editingStudent, creditBalance: editCalc.creditAmount })}
-                            className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-bold shrink-0"
+                            onClick={() => {
+                              const atual = Math.max(0, Number(editingStudent.creditBalance) || 0);
+                              setEditingStudent({ ...editingStudent, creditBalance: atual + editCalc.creditAmount });
+                            }}
+                            className="w-full py-1.5 rounded bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold"
                           >
-                            Usar R$ {editCalc.creditAmount}
+                            Somar Excedente (+R$ {editCalc.creditAmount}) ao Crédito
                           </button>
-                        </div>
+                        )}
                       </div>
                     )}
                   </div>
