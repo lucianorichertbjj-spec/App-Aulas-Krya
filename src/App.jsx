@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText, History
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText, History, ShieldCheck
 } from 'lucide-react';
 
 // =========================================================================
@@ -239,6 +239,7 @@ function buildMergedStudent(existing, st) {
     return {
       ...existing,
       ...st,
+      isPromotedAdmin: st.isPromotedAdmin !== undefined ? Boolean(st.isPromotedAdmin) : Boolean(existing.isPromotedAdmin),
       photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
       medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
       medicalReportDeadlineMs: preservedDeadlineMs,
@@ -252,6 +253,7 @@ function buildMergedStudent(existing, st) {
 
   return {
     ...st,
+    isPromotedAdmin: Boolean(st.isPromotedAdmin),
     medicalReportDeadlineMs: preservedDeadlineMs
   };
 }
@@ -768,7 +770,7 @@ function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin') {
   const prevHistory = Array.isArray(student.attendanceHistory) ? student.attendanceHistory : [];
   const entry = {
     id: generateUniqueId('att'),
-    date: new Date().toLocaleDateString('pt-BR'),
+    date: getTodayDatePtBr(),
     label: label || student.pendingCheckin?.label || 'Aula Confirmada',
     confirmedBy
   };
@@ -1014,6 +1016,7 @@ const INITIAL_STUDENTS = [
     familyRequest: null,
     pendingCheckin: null,
     attendanceHistory: [],
+    isPromotedAdmin: false,
     photo: ''
   },
   {
@@ -1059,6 +1062,7 @@ const INITIAL_STUDENTS = [
     familyRequest: null,
     pendingCheckin: null,
     attendanceHistory: [],
+    isPromotedAdmin: false,
     photo: ''
   },
   {
@@ -1104,6 +1108,7 @@ const INITIAL_STUDENTS = [
     familyRequest: null,
     pendingCheckin: null,
     attendanceHistory: [],
+    isPromotedAdmin: false,
     photo: ''
   },
   {
@@ -1149,6 +1154,7 @@ const INITIAL_STUDENTS = [
     familyRequest: null,
     pendingCheckin: null,
     attendanceHistory: [],
+    isPromotedAdmin: false,
     photo: ''
   }
 ];
@@ -1330,8 +1336,6 @@ export default function App() {
 
   const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
   const [staffActiveScheduleId, setStaffActiveScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
-
-  // SUB-ABA DO PROFESSOR: 'chamada' | 'repasse'
   const [profTab, setProfTab] = useState('chamada');
 
   const [newSchedTime, setNewSchedTime] = useState('18:30');
@@ -1359,6 +1363,15 @@ export default function App() {
   const [loggedProfId, setLoggedProfId] = useState(() => {
     try {
       return typeof window !== 'undefined' ? window.localStorage.getItem('krya_prof_id_v1') : null;
+    } catch {
+      return null;
+    }
+  });
+
+  // QUANDO UM ALUNO PROMOVIDO A ADMIN ALTERNA PARA O PAINEL ADMINISTRATIVO, GUARDAMOS O ID DO ALUNO AQUI
+  const [promotedAdminStudentId, setPromotedAdminStudentId] = useState(() => {
+    try {
+      return typeof window !== 'undefined' ? window.localStorage.getItem('krya_promoted_admin_id_v1') : null;
     } catch {
       return null;
     }
@@ -1500,6 +1513,17 @@ export default function App() {
   }, [loggedProfId]);
 
   useEffect(() => {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      if (promotedAdminStudentId) {
+        window.localStorage.setItem('krya_promoted_admin_id_v1', promotedAdminStudentId);
+      } else {
+        window.localStorage.removeItem('krya_promoted_admin_id_v1');
+      }
+    } catch {}
+  }, [promotedAdminStudentId]);
+
+  useEffect(() => {
     if (role === 'complete_prereg' && activePreRegToken) {
       const pr = preRegs.find(p => p.token === activePreRegToken);
       if (pr) {
@@ -1578,8 +1602,10 @@ export default function App() {
     setRole(null);
     setLoggedStudentId(null);
     setLoggedProfId(null);
+    setPromotedAdminStudentId(null);
     setSelectedFolder(null);
     setProfTab('chamada');
+    setSearch('');
     setActivePreRegToken(null);
     setUrlPreRegFallback(null);
     try {
@@ -1587,6 +1613,7 @@ export default function App() {
         window.localStorage.removeItem('krya_role_v1');
         window.localStorage.removeItem('krya_student_id_v1');
         window.localStorage.removeItem('krya_prof_id_v1');
+        window.localStorage.removeItem('krya_promoted_admin_id_v1');
       }
       if (typeof window !== 'undefined' && window.location.search.includes('token=')) {
         window.history.replaceState({}, '', window.location.pathname);
@@ -1599,14 +1626,20 @@ export default function App() {
     [professors, loggedProfId]
   );
 
+  const promotedAdminStudent = useMemo(
+    () => (promotedAdminStudentId ? students.find(s => s.id === promotedAdminStudentId) || null : null),
+    [students, promotedAdminStudentId]
+  );
+
   const actorName = useMemo(() => {
+    if (promotedAdminStudent?.name) return `${promotedAdminStudent.name} (Admin)`;
     if (currentProfessor?.name) return currentProfessor.name;
     if (role === 'master') return 'Master';
     if (role === 'reception_admin') return 'Admin Recepção';
     if (role === 'admin') return 'Admin';
     if (role === 'prof') return 'Professor';
     return 'Sistema';
-  }, [currentProfessor, role]);
+  }, [promotedAdminStudent, currentProfessor, role]);
 
   const recordAuditLog = (actionType, description) => {
     const entry = {
@@ -1640,6 +1673,29 @@ export default function App() {
     }).catch(() => {});
 
     return auditQueueRef.current;
+  };
+
+  // FUNÇÃO CENTRAL PARA REGISTRAR/CONFIRMAR PRESENÇA EM OUTRO ALUNO (COM BLOQUEIO DE AUTO-AULA PARA ALUNO PROMOVIDO A ADMIN)
+  const confirmStudentAttendance = async (targetStudent, label, confirmedBy = 'Admin') => {
+    if (!targetStudent) return false;
+    if (promotedAdminStudentId && targetStudent.id === promotedAdminStudentId) {
+      notifySyncError('Você não pode marcar ou confirmar aula para o seu próprio perfil.');
+      return false;
+    }
+
+    await saveStudent(
+      {
+        ...targetStudent,
+        classesInCurrentDegree: (Number(targetStudent.classesInCurrentDegree) || 0) + 1,
+        attendanceHistory: appendAttendanceRecord(targetStudent, label, confirmedBy),
+        pendingCheckin: null
+      },
+      {
+        type: 'PRESENCA_AULA',
+        description: `confirmou presença (${label || 'Aula'}) para ${targetStudent.name} (${targetStudent.code})`
+      }
+    );
+    return true;
   };
 
   useEffect(() => {
@@ -1890,6 +1946,11 @@ export default function App() {
       s => s.familyRole === 'dependente' && s.familyTitularId === studentId
     );
 
+    if (promotedAdminStudentId === studentId) {
+      setPromotedAdminStudentId(null);
+      setRole('student');
+    }
+
     setStudents(prev =>
       prev
         .filter(x => x.id !== studentId)
@@ -2092,6 +2153,7 @@ export default function App() {
       familyRequest: null,
       pendingCheckin: null,
       attendanceHistory: [],
+      isPromotedAdmin: false,
       photo: ''
     };
 
@@ -2118,6 +2180,7 @@ export default function App() {
 
     if (user.toLowerCase() === 'master' && pass === config.masterPass) {
       setLoggedProfId(null);
+      setPromotedAdminStudentId(null);
       setRole('master'); setActiveTab('alunos'); setSelectedFolder(null); return;
     }
 
@@ -2126,6 +2189,7 @@ export default function App() {
     );
     if (foundStaff) {
       setLoggedProfId(foundStaff.id);
+      setPromotedAdminStudentId(null);
       if (foundStaff.role === 'admin' || foundStaff.role === 'reception_admin') {
         setRole(foundStaff.role);
         setActiveTab('alunos');
@@ -2139,11 +2203,13 @@ export default function App() {
 
     if (user.toLowerCase() === 'admin' && pass === config.adminPass) {
       setLoggedProfId(null);
+      setPromotedAdminStudentId(null);
       setRole('admin'); setActiveTab('alunos'); setSelectedFolder(null); return;
     }
 
     if (user.toLowerCase() === 'prof' && pass === config.profPass) {
       setLoggedProfId(null);
+      setPromotedAdminStudentId(null);
       setProfTab('chamada');
       setRole('prof');
       return;
@@ -2154,6 +2220,7 @@ export default function App() {
     );
     if (found && pass === found.password) {
       setLoggedStudentId(found.id);
+      setPromotedAdminStudentId(null);
       setRole('student');
       return;
     }
@@ -2338,6 +2405,7 @@ export default function App() {
           : null,
         pendingCheckin: null,
         attendanceHistory: [],
+        isPromotedAdmin: false,
         termsAccepted: true,
         termsAcceptedAt: acceptedAt,
         termsAcceptedIso: acceptedIso,
@@ -2687,6 +2755,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setLoggedStudentId(completedCredentials.studentId);
+                    setPromotedAdminStudentId(null);
                     setCompletedCredentials(null);
                     setRole('student');
                     try {
@@ -3601,16 +3670,32 @@ export default function App() {
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-20">
         <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
             <img
               src="/logo-krya.jpg"
               alt="Krya BJJ"
               className="w-9 h-9 rounded-xl object-contain bg-black border border-amber-500/30 p-0.5 shrink-0"
             />
-            <span className="font-bold text-sm">KRYA BJJ</span>
-            <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded font-mono text-amber-300">{st.code}</span>
+            <span className="font-bold text-sm truncate">KRYA BJJ</span>
+            <span className="text-[11px] bg-slate-800 px-2 py-0.5 rounded font-mono text-amber-300 shrink-0">{st.code}</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {st.isPromotedAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPromotedAdminStudentId(st.id);
+                  setLoggedProfId(null);
+                  setActiveTab('alunos');
+                  setSelectedFolder(null);
+                  setSearch('');
+                  setRole('admin');
+                }}
+                className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2.5 py-1.5 rounded-lg"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" /> Painel Admin
+              </button>
+            )}
             <button
               onClick={() => { setNewStudentPass(''); setShowPassModal(true); }}
               className="flex items-center gap-1 text-xs bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg"
@@ -4370,11 +4455,10 @@ export default function App() {
         <div className="max-w-lg mx-auto p-4 space-y-4">
           {renderFeedbackBanners()}
 
-          {/* SELETOR DE ABA DO PROFESSOR: CHAMADA DO DIA X AULAS E REPASSE */}
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setProfTab('chamada')}
+              onClick={() => { setProfTab('chamada'); setSearch(''); }}
               className={`py-2.5 rounded-xl text-xs font-bold border transition ${
                 profTab === 'chamada'
                   ? 'bg-amber-500 text-slate-950 border-amber-400'
@@ -4385,7 +4469,7 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => setProfTab('repasse')}
+              onClick={() => { setProfTab('repasse'); setSearch(''); }}
               className={`py-2.5 rounded-xl text-xs font-bold border transition ${
                 profTab === 'repasse'
                   ? 'bg-emerald-500 text-slate-950 border-emerald-400'
@@ -4500,7 +4584,6 @@ export default function App() {
             <>
               {renderBirthdayBanner(false)}
 
-              {/* SELETOR DE HORÁRIO EM DESTAQUE + CONFIRMAÇÃO DA PRÓPRIA PRESENÇA DO PROFESSOR */}
               <div className="bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 border-2 border-amber-500/60 rounded-3xl p-4 space-y-3.5 shadow-xl">
                 <div className="flex items-center justify-between">
                   <div className="text-xs font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
@@ -4575,7 +4658,6 @@ export default function App() {
                   </div>
                 )}
 
-                {/* ALUNOS DO DIA ATUAL NESSE HORÁRIO LOGO ABAIXO DO SELETOR */}
                 <div className="pt-2 border-t border-slate-800/80 space-y-2">
                   <div className="text-xs font-bold text-slate-200">
                     Alunos do Dia ({todayStr}) • {activeStaffSchedule?.title || ''}
@@ -4608,14 +4690,14 @@ export default function App() {
                                 },
                                 {
                                   type: 'PRESENCA_AULA',
-                                  description: `registrou presença (${st.pendingCheckin?.label || 'Aula'}) para ${st.name} (${st.code})`
+                                  description: `confirmou presença (${st.pendingCheckin?.label || 'Aula'}) para ${st.name} (${st.code})`
                                 }
                               );
-                              notifyInfoToast(`Presença registrada para ${st.name}!`);
+                              notifyInfoToast(`Presença confirmada para ${st.name}!`);
                             }}
                             className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black shrink-0 shadow transition"
                           >
-                            Registrar Presença
+                            Confirmar Presença
                           </button>
                         </div>
                       ))}
@@ -4628,7 +4710,7 @@ export default function App() {
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
                   type="text"
-                  placeholder="Buscar aluno para chamada avulsa ou grau..."
+                  placeholder="Buscar aluno para graduação ou faixa..."
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2.5 text-sm"
@@ -4690,22 +4772,6 @@ export default function App() {
                               {st.category} • {st.degrees}/{maxDeg}º Grau • {st.classesInCurrentDegree}/{target || 'IBJJF'} aulas
                             </div>
                           </div>
-                          <button
-                            onClick={() => saveStudent(
-                              {
-                                ...st,
-                                classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                                attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, profLabel)
-                              },
-                              {
-                                type: 'PRESENCA_AULA',
-                                description: `marcou +1 aula para ${st.name} (${st.code})`
-                              }
-                            )}
-                            className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
-                          >
-                            +1 Aula
-                          </button>
                         </div>
 
                         <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
@@ -5012,26 +5078,43 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
       <div className="bg-slate-900 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-20">
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 min-w-0">
           <img
             src="/logo-krya.jpg"
             alt="Krya BJJ"
             className="w-10 h-10 rounded-xl object-contain bg-black border border-amber-500/30 p-0.5 shrink-0"
           />
-          <div>
-            <div className="font-black text-sm leading-tight">KRYA BJJ</div>
-            <div className="text-[10px] text-amber-400 uppercase font-bold">
+          <div className="min-w-0">
+            <div className="font-black text-sm leading-tight truncate">KRYA BJJ</div>
+            <div className="text-[10px] text-amber-400 uppercase font-bold truncate">
               {isMaster
                 ? 'Controle Total • Dono Master'
                 : isReceptionAdmin
                 ? `Admin Recepção • ${currentProfessor?.name || 'Recepção'}`
+                : promotedAdminStudent
+                ? `Painel Admin • ${promotedAdminStudent.name}`
                 : currentProfessor
                 ? `Painel Administrativo • ${currentProfessor.name}`
                 : 'Painel Administrativo'}
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          {promotedAdminStudent && (
+            <button
+              type="button"
+              onClick={() => {
+                setLoggedStudentId(promotedAdminStudent.id);
+                setPromotedAdminStudentId(null);
+                setSelectedFolder(null);
+                setSearch('');
+                setRole('student');
+              }}
+              className="flex items-center gap-1 bg-blue-500 hover:bg-blue-400 text-white font-bold text-xs px-2.5 py-2 rounded-xl"
+            >
+              Painel Aluno
+            </button>
+          )}
           <button
             onClick={() => setShowPreRegModal(true)}
             className="flex items-center gap-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl"
@@ -5049,6 +5132,14 @@ export default function App() {
 
       <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
         {renderFeedbackBanners()}
+
+        {promotedAdminStudent && (
+          <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <span>
+              Modo Administrador ativo para <strong>{promotedAdminStudent.name}</strong>. Você pode marcar aula para outros alunos, mas não para o seu próprio perfil.
+            </span>
+          </div>
+        )}
 
         {renderBirthdayBanner(true)}
 
@@ -5121,10 +5212,9 @@ export default function App() {
           </div>
         )}
 
-        {/* ABA: HORÁRIOS & PRESENÇAS (ALUNOS + APROVAÇÃO DE AULAS DOS PROFESSORES) */}
+        {/* ABA: HORÁRIOS & PRESENÇAS */}
         {activeTab === 'horarios' && (
           <div className="mt-2 space-y-4">
-            {/* PRESENÇAS DOS PROFESSORES AGUARDANDO APROVAÇÃO */}
             {pendingTeacherCheckinProfs.length > 0 && (
               <div className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -5221,45 +5311,40 @@ export default function App() {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {checkinsForActiveSchedule.map(st => (
-                    <div key={st.id} className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 p-3 rounded-xl">
-                      <div>
-                        <div className="font-bold text-sm text-white flex items-center gap-1.5">
-                          <span>{st.name}</span>
-                          {isBirthdayToday(st.birthDate) && <span title="Aniversariante do dia!">🎂</span>}
+                  {checkinsForActiveSchedule.map(st => {
+                    const isSelfBlocked = Boolean(promotedAdminStudentId && st.id === promotedAdminStudentId);
+                    return (
+                      <div key={st.id} className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 p-3 rounded-xl">
+                        <div>
+                          <div className="font-bold text-sm text-white flex items-center gap-1.5">
+                            <span>{st.name}</span>
+                            {isBirthdayToday(st.birthDate) && <span title="Aniversariante do dia!">🎂</span>}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {st.category} • {st.code}{isSelfBlocked ? ' • Seu próprio perfil' : ''}
+                          </div>
                         </div>
-                        <div className="text-xs text-slate-400">{st.category} • {st.code}</div>
+                        {canConfirmCheckins && (
+                          <div className="flex items-center gap-2">
+                            <button
+                              disabled={isSelfBlocked}
+                              onClick={() => confirmStudentAttendance(st, st.pendingCheckin?.label, staffActorLabel)}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 text-xs font-bold"
+                            >
+                              {isSelfBlocked ? 'Bloqueado p/ Si' : 'Confirmar +1 Aula'}
+                            </button>
+                            <button
+                              title="Remover check-in"
+                              onClick={() => saveStudent({ ...st, pendingCheckin: null })}
+                              className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-300"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      {canConfirmCheckins && (
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={() => saveStudent(
-                              {
-                                ...st,
-                                classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                                attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, staffActorLabel),
-                                pendingCheckin: null
-                              },
-                              {
-                                type: 'PRESENCA_AULA',
-                                description: `confirmou presença (${st.pendingCheckin?.label || 'Aula'}) para ${st.name} (${st.code})`
-                              }
-                            )}
-                            className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
-                          >
-                            Confirmar +1 Aula
-                          </button>
-                          <button
-                            title="Remover check-in"
-                            onClick={() => saveStudent({ ...st, pendingCheckin: null })}
-                            className="p-1.5 rounded-lg bg-slate-800 hover:bg-red-950 text-slate-400 hover:text-red-300"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -5778,6 +5863,8 @@ export default function App() {
                         const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                         const readyForBlue = needsBlueBeltTransition(st);
                         const bdayToday = isBirthdayToday(st.birthDate);
+                        const isSelfBlocked = Boolean(promotedAdminStudentId && st.id === promotedAdminStudentId);
+
                         return (
                           <div
                             key={st.id}
@@ -5802,6 +5889,11 @@ export default function App() {
                               <div className="flex-1 min-w-0">
                                 <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 flex-wrap">
                                   <span className="truncate">{st.name}</span>
+                                  {st.isPromotedAdmin && (
+                                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 shrink-0">
+                                      Admin
+                                    </span>
+                                  )}
                                   {bdayToday && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 shrink-0">
                                       🎂 Hoje
@@ -5888,26 +5980,20 @@ export default function App() {
                                 >
                                   WhatsApp
                                 </a>
-                                {canConfirmCheckins && (
+                                {canConfirmCheckins && !isSelfBlocked && (
                                   <button
-                                    onClick={() => saveStudent(
-                                      {
-                                        ...st,
-                                        classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                                        attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, staffActorLabel)
-                                      },
-                                      {
-                                        type: 'PRESENCA_AULA',
-                                        description: `marcou +1 aula para ${st.name} (${st.code})`
-                                      }
-                                    )}
+                                    onClick={() => confirmStudentAttendance(st, `Chamada avulsa • ${st.category}`, staffActorLabel)}
                                     className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
                                   >
                                     +Aula
                                   </button>
                                 )}
                                 <button
-                                  onClick={() => { setLoggedStudentId(st.id); setRole('student'); }}
+                                  onClick={() => {
+                                    setLoggedStudentId(st.id);
+                                    setPromotedAdminStudentId(null);
+                                    setRole('student');
+                                  }}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
                                 >
                                   Ver App
@@ -6089,6 +6175,11 @@ export default function App() {
                         <div className="min-w-0 flex-1">
                           <div className="font-bold text-white truncate flex items-center gap-2">
                             <span className="truncate">{st.name}</span>
+                            {st.isPromotedAdmin && (
+                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold shrink-0">
+                                Admin
+                              </span>
+                            )}
                             {isBirthdayToday(st.birthDate) && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold shrink-0">
                                 🎂 Hoje
@@ -6190,7 +6281,11 @@ export default function App() {
                         <Copy className="w-3.5 h-3.5" /> Copiar Acesso
                       </button>
                       <button
-                        onClick={() => { setLoggedStudentId(st.id); setRole('student'); }}
+                        onClick={() => {
+                          setLoggedStudentId(st.id);
+                          setPromotedAdminStudentId(null);
+                          setRole('student');
+                        }}
                         className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
                       >
                         Ver App
@@ -7041,7 +7136,7 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE ALUNO */}
+      {/* MODAL DE EDIÇÃO E EXCLUSÃO DE ALUNO (COM BOTÃO EXCLUSIVO DO MASTER PARA PROMOVER A ADMIN) */}
       {editingStudent && canEditStudentFicha && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
           <form
@@ -7074,6 +7169,7 @@ export default function App() {
               await saveStudent(
                 {
                   ...editingStudent,
+                  isPromotedAdmin: Boolean(editingStudent.isPromotedAdmin),
                   password: String(editingStudent.password).trim(),
                   age: calculateAge(editingStudent.birthDate) ?? editingStudent.age ?? 18,
                   degrees: Number(editingStudent.degrees) || 0,
@@ -7110,6 +7206,45 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {isMaster && (
+              <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 flex items-center justify-between gap-2">
+                <div className="text-xs">
+                  <div className="font-bold text-amber-300">
+                    {editingStudent.isPromotedAdmin ? 'Perfil Promovido a Admin Ativo' : 'Promover Aluno para Admin'}
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    Permite alternar entre Painel do Aluno e Painel Admin (sem marcar aula para o próprio perfil).
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const nextAdminState = !Boolean(editingStudent.isPromotedAdmin);
+                    const updatedStudent = { ...editingStudent, isPromotedAdmin: nextAdminState };
+                    setEditingStudent(updatedStudent);
+                    await saveStudent(updatedStudent, {
+                      type: 'PERFIL_ADMIN_ALUNO',
+                      description: nextAdminState
+                        ? `promoveu o aluno ${editingStudent.name} (${editingStudent.code}) para Admin`
+                        : `removeu o perfil de Admin do aluno ${editingStudent.name} (${editingStudent.code})`
+                    });
+                    notifyInfoToast(
+                      nextAdminState
+                        ? `${editingStudent.name} promovido a Admin!`
+                        : `Perfil de Admin removido de ${editingStudent.name}.`
+                    );
+                  }}
+                  className={`px-3 py-2 rounded-xl text-xs font-black shrink-0 transition ${
+                    editingStudent.isPromotedAdmin
+                      ? 'bg-red-950/80 hover:bg-red-900 text-red-200 border border-red-700'
+                      : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                  }`}
+                >
+                  {editingStudent.isPromotedAdmin ? 'Remover Admin' : 'Promover Perfil para Admin'}
+                </button>
+              </div>
+            )}
 
             <div className="space-y-2.5 text-xs">
               <div>
@@ -7756,296 +7891,4 @@ export default function App() {
                   onChange={(e) => setEditingProf({ ...editingProf, birthDate: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
-                {editingProf.birthDate && calculateExactAgeFromBirthDate(editingProf.birthDate) !== null && (
-                  <span className="text-[11px] text-emerald-400 mt-1 block">
-                    Idade exibida aos alunos: {calculateExactAgeFromBirthDate(editingProf.birthDate)} anos
-                  </span>
-                )}
-              </div>
-
-              {editingProf.role !== 'admin' && editingProf.role !== 'reception_admin' && (
-                <div>
-                  <label className="text-slate-400 block mb-1">Valor por Aula (R$)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={editingProf.ratePerClass ?? config.teacherClassRate ?? 36}
-                    onChange={(e) => setEditingProf({ ...editingProf, ratePerClass: e.target.value })}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                  />
-                </div>
-              )}
-
-              <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-amber-400">Acesso ao Painel</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const creds = generateStaffCredentials(editingProf.name, editingProf.role || 'prof');
-                      setEditingProf({ ...editingProf, login: creds.login, password: creds.password });
-                    }}
-                    className="text-[11px] px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 font-bold hover:bg-amber-500/30"
-                  >
-                    Gerar Aleatório
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-slate-400 block mb-1">Login</label>
-                    <input
-                      type="text"
-                      value={editingProf.login || ''}
-                      onChange={(e) => setEditingProf({ ...editingProf, login: e.target.value.toUpperCase() })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">Senha (mín. 4)</label>
-                    <input
-                      type="text"
-                      value={editingProf.password || ''}
-                      onChange={(e) => setEditingProf({ ...editingProf, password: e.target.value })}
-                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {editingProf.role === 'admin' && (() => {
-                const perms = getNormalizedAdminPermissions(editingProf);
-                return (
-                  <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2.5">
-                    <div className="font-bold text-amber-400">Permissões do Administrador (Sim / Não)</div>
-                    {ADMIN_PERMISSION_OPTIONS.map(opt => {
-                      const enabled = Boolean(perms[opt.key]);
-                      return (
-                        <div
-                          key={opt.key}
-                          className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2"
-                        >
-                          <span className="text-[11px] font-semibold text-slate-200 leading-tight">
-                            {opt.label}
-                          </span>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setEditingProf({
-                                ...editingProf,
-                                adminPermissions: { ...perms, [opt.key]: true }
-                              })}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
-                                enabled
-                                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
-                                  : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-white'
-                              }`}
-                            >
-                              Sim
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingProf({
-                                ...editingProf,
-                                adminPermissions: { ...perms, [opt.key]: false }
-                              })}
-                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
-                                !enabled
-                                  ? 'bg-red-500 text-white border-red-400'
-                                  : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-white'
-                              }`}
-                            >
-                              Não
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-
-              <div>
-                <label className="text-slate-400 block mb-1">
-                  {(editingProf.role === 'admin' || editingProf.role === 'reception_admin') ? 'Função / Setor' : 'Turmas'}
-                </label>
-                <input
-                  type="text"
-                  value={editingProf.classes || ''}
-                  onChange={(e) => setEditingProf({ ...editingProf, classes: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                />
-              </div>
-
-              {editingProf.role !== 'admin' && editingProf.role !== 'reception_admin' && (
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-slate-400 block mb-1">Faixa</label>
-                    <select
-                      value={editingProf.beltId}
-                      onChange={(e) => setEditingProf({ ...editingProf, beltId: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                    >
-                      {ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-slate-400 block mb-1">Graus</label>
-                    <input
-                      type="number"
-                      min={0}
-                      max={6}
-                      value={editingProf.degrees}
-                      onChange={(e) => setEditingProf({ ...editingProf, degrees: e.target.value })}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="pt-2 space-y-2">
-              <button
-                type="submit"
-                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
-              >
-                Salvar Alterações
-              </button>
-
-              {!confirmDelete ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(true)}
-                  className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Excluir {getStaffRoleLabel(editingProf.role)}
-                </button>
-              ) : (
-                <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 space-y-2 text-center">
-                  <p className="text-xs text-red-200 font-semibold">
-                    Confirmar exclusão de <strong>{editingProf.name}</strong>?
-                  </p>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(false)}
-                      className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await deleteProfessor(editingProf.id);
-                        setEditingProf(null);
-                        setConfirmDelete(false);
-                      }}
-                      className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
-                    >
-                      Sim, Excluir
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </form>
-        </div>
-      )}
-
-      {showPreRegModal && (
-        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={handleCreatePreReg} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
-            <h3 className="font-bold text-base text-white">Novo Pré-Cadastro (Gerar Link)</h3>
-            <p className="text-xs text-slate-400">O aluno receberá o link para preencher a ficha cadastral e ganhará login e senha automáticos.</p>
-            <input
-              type="text"
-              required
-              placeholder="Nome completo do aluno"
-              value={newPreName}
-              onChange={(e) => setNewPreName(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
-            />
-            <input
-              type="text"
-              required
-              placeholder="Telefone / WhatsApp"
-              value={newPrePhone}
-              onChange={(e) => setNewPrePhone(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
-            />
-            <input
-              type="email"
-              required
-              placeholder="E-mail"
-              value={newPreEmail}
-              onChange={(e) => setNewPreEmail(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
-            />
-            <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setShowPreRegModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">
-                Cancelar
-              </button>
-              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
-                Gerar Link
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {manualPayStudent && (() => {
-        const payState = getEffectiveFinancialState(manualPayStudent, students, config.dueToleranceDays);
-        const payAmount = payState.chargeAmount ?? manualPayStudent.fee;
-        const nextCredit = Math.max(0, Number(manualPayStudent.creditBalance || 0) - (payState.discountApplied || 0));
-        return (
-          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
-              <h3 className="font-bold text-base">Confirmar Recebimento</h3>
-              <p className="text-xs text-slate-400">
-                Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong>
-                {payState.discountApplied > 0 && (
-                  <span className="text-emerald-400"> (-R$ {payState.discountApplied},00 crédito)</span>
-                )}
-                {payState.isProportional && (
-                  <span className="text-amber-300"> ({payState.chargeDays}d • cheio R$ {manualPayStudent.fee},00)</span>
-                )}
-              </p>
-              <div className="space-y-2">
-                {['Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Inter)', 'Dinheiro'].map(method => (
-                  <button
-                    key={method}
-                    onClick={() => {
-                      saveStudent(
-                        {
-                          ...manualPayStudent,
-                          paymentStatus: 'Em dia',
-                          paidCompetence: currentCompetence,
-                          lastPaidDate: new Date().toISOString().slice(0, 10),
-                          creditBalance: nextCredit,
-                          status: 'Ativo',
-                          lastPaymentMethod: method,
-                          pendingPaymentMethod: ''
-                        },
-                        {
-                          type: 'BAIXA_FINANCEIRA',
-                          description: `deu baixa manual (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00${payState.discountApplied > 0 ? ` (abatido R$ ${payState.discountApplied},00 de crédito)` : ''}`
-                        }
-                      );
-                      setManualPayStudent(null);
-                    }}
-                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
-                  >
-                    <span>{method}</span>
-                    <ChevronRight className="w-4 h-4 text-emerald-400" />
-                  </button>
-                ))}
-              </div>
-              <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">
-                Cancelar
-              </button>
-            </div>
-          </div>
-        );
-      })()}
-    </div>
-  );
-}
+                {editingProf.birthDate && calculateExactAgeFromBirthDate(editingProf.birthDate
