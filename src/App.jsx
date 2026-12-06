@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText, History, ShieldCheck, RefreshCw
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, CreditCard, FileText, History, ShieldCheck, RefreshCw, Package, Plus
 } from 'lucide-react';
 
 // =========================================================================
@@ -24,6 +24,7 @@ const supabase = (() => {
 const SCHEDULES_CLOUD_ID = '__krya_schedules__';
 const CONFIG_CLOUD_ID = '__krya_config__';
 const AUDIT_LOGS_CLOUD_ID = '__krya_audit_logs__';
+const FINANCES_STOCK_CLOUD_ID = '__krya_finances_stock__';
 const PREREGS_TABLE = 'Krya_preregs';
 const MEDICAL_REPORT_GRACE_DAYS = 30;
 
@@ -46,8 +47,49 @@ const ADMIN_PERMISSION_OPTIONS = [
   { key: 'manageFinance', label: 'Permitir dar baixa / aprovar pagamentos' },
   { key: 'editStudents', label: 'Permitir editar fichas de alunos' },
   { key: 'manageSchedules', label: 'Permitir gerenciar grade de horários' },
-  { key: 'confirmCheckins', label: 'Permitir confirmar presenças / +1 aula' },
+  { key: 'confirmCheckins', label: 'Permitir confirmar presenças' },
 ];
+
+const INITIAL_STOCK_ITEMS = [
+  { id: 'item_refri', name: 'Refrigerante (Lata)', stockQty: 24, soldQty: 0, costPrice: 3, sellPrice: 6 },
+  { id: 'item_gatorade', name: 'Gatorade', stockQty: 20, soldQty: 0, costPrice: 5, sellPrice: 9 },
+  { id: 'item_agua', name: 'Água', stockQty: 30, soldQty: 0, costPrice: 2, sellPrice: 4 },
+  { id: 'item_quimono', name: 'Quimono Krya BJJ', stockQty: 10, soldQty: 0, costPrice: 220, sellPrice: 360 },
+  { id: 'item_faixa', name: 'Faixa Krya BJJ', stockQty: 15, soldQty: 0, costPrice: 35, sellPrice: 70 },
+];
+
+const INITIAL_MASTER_FINANCE = {
+  waterBill: 0,
+  electricityBill: 0,
+  otherExpenses: 0,
+  stockItems: INITIAL_STOCK_ITEMS
+};
+
+function normalizeMasterFinance(raw) {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...INITIAL_MASTER_FINANCE,
+      stockItems: INITIAL_STOCK_ITEMS.map(x => ({ ...x }))
+    };
+  }
+  const items = Array.isArray(raw.stockItems) && raw.stockItems.length > 0
+    ? raw.stockItems.map((it, idx) => ({
+        id: it.id || `item_${idx}`,
+        name: String(it.name || 'Item'),
+        stockQty: Math.max(0, Number(it.stockQty) || 0),
+        soldQty: Math.max(0, Number(it.soldQty) || 0),
+        costPrice: Math.max(0, Number(it.costPrice) || 0),
+        sellPrice: Math.max(0, Number(it.sellPrice) || 0)
+      }))
+    : INITIAL_STOCK_ITEMS.map(x => ({ ...x }));
+
+  return {
+    waterBill: Math.max(0, Number(raw.waterBill) || 0),
+    electricityBill: Math.max(0, Number(raw.electricityBill) || 0),
+    otherExpenses: Math.max(0, Number(raw.otherExpenses) || 0),
+    stockItems: items
+  };
+}
 
 function getNormalizedAdminPermissions(member) {
   return {
@@ -1274,10 +1316,17 @@ export default function App() {
   const [preRegs, setPreRegs] = useState(() => dedupePreRegs(safeReadStorage('krya_preregs_v1', INITIAL_PRE_REGS)));
   const [schedules, setSchedules] = useState(() => safeReadStorage('krya_schedules_v1', INITIAL_SCHEDULES));
   const [config, setConfig] = useState(() => normalizeConfig(safeReadStorage('krya_config_v1', INITIAL_CONFIG)));
+  const [masterFinance, setMasterFinance] = useState(() => normalizeMasterFinance(safeReadStorage('krya_finances_stock_v1', INITIAL_MASTER_FINANCE)));
   const [auditLogs, setAuditLogs] = useState(() => {
     const saved = safeReadStorage('krya_audit_logs_v1', []);
     return Array.isArray(saved) ? saved : [];
   });
+
+  // CAMPOS PARA NOVO ITEM DE ESTOQUE NO PAINEL DO MASTER
+  const [newStockName, setNewStockName] = useState('');
+  const [newStockQty, setNewStockQty] = useState('10');
+  const [newStockCost, setNewStockCost] = useState('0');
+  const [newStockPrice, setNewStockPrice] = useState('0');
 
   const [editingPixKeyInModal, setEditingPixKeyInModal] = useState(false);
   const [pixKeyDraft, setPixKeyDraft] = useState('');
@@ -1429,6 +1478,7 @@ export default function App() {
   useEffect(() => { safeWriteStorage('krya_preregs_v1', preRegs); }, [preRegs]);
   useEffect(() => { safeWriteStorage('krya_schedules_v1', schedules); }, [schedules]);
   useEffect(() => { safeWriteStorage('krya_config_v1', config); }, [config]);
+  useEffect(() => { safeWriteStorage('krya_finances_stock_v1', masterFinance); }, [masterFinance]);
   useEffect(() => { safeWriteStorage('krya_audit_logs_v1', auditLogs); }, [auditLogs]);
 
   useEffect(() => {
@@ -1619,6 +1669,29 @@ export default function App() {
     return auditQueueRef.current;
   };
 
+  const saveMasterFinance = async (nextFin, logDescription = '') => {
+    const normalized = normalizeMasterFinance(nextFin);
+    setMasterFinance(normalized);
+    safeWriteStorage('krya_finances_stock_v1', normalized);
+    if (supabase) {
+      const payload = {
+        id: FINANCES_STOCK_CLOUD_ID,
+        isSystemConfig: true,
+        masterFinance: normalized
+      };
+      const { error } = await supabase.from('krya_professors').upsert({
+        id: FINANCES_STOCK_CLOUD_ID,
+        data: payload
+      });
+      if (error) {
+        await supabase.from('krya_professors').upsert(payload);
+      }
+    }
+    if (logDescription) {
+      await recordAuditLog('FINANCAS_ESTOQUE', `${actorName} ${logDescription}`);
+    }
+  };
+
   useEffect(() => {
     if (!supabase) {
       setLoadingCloud(false);
@@ -1651,6 +1724,10 @@ export default function App() {
             if (cfgRecord && cfgRecord.config && typeof cfgRecord.config === 'object') {
               setConfig(normalizeConfig(cfgRecord.config));
             }
+            const finRecord = allPr.find(x => x.id === FINANCES_STOCK_CLOUD_ID);
+            if (finRecord && finRecord.masterFinance && typeof finRecord.masterFinance === 'object') {
+              setMasterFinance(normalizeMasterFinance(finRecord.masterFinance));
+            }
             const logRecord = allPr.find(x => x.id === AUDIT_LOGS_CLOUD_ID);
             if (logRecord && Array.isArray(logRecord.logs)) {
               setAuditLogs(logRecord.logs);
@@ -1660,6 +1737,7 @@ export default function App() {
                 x.id !== SCHEDULES_CLOUD_ID &&
                 x.id !== CONFIG_CLOUD_ID &&
                 x.id !== AUDIT_LOGS_CLOUD_ID &&
+                x.id !== FINANCES_STOCK_CLOUD_ID &&
                 !x.isSystemConfig
             );
             if (realProfs.length) setProfessors(realProfs);
@@ -1703,7 +1781,8 @@ export default function App() {
               oldId &&
               oldId !== SCHEDULES_CLOUD_ID &&
               oldId !== CONFIG_CLOUD_ID &&
-              oldId !== AUDIT_LOGS_CLOUD_ID
+              oldId !== AUDIT_LOGS_CLOUD_ID &&
+              oldId !== FINANCES_STOCK_CLOUD_ID
             ) {
               setProfessors(prev => prev.filter(x => x.id !== oldId));
             }
@@ -1716,6 +1795,10 @@ export default function App() {
           }
           if (rec?.id === CONFIG_CLOUD_ID && rec.config && typeof rec.config === 'object') {
             setConfig(normalizeConfig(rec.config));
+            return;
+          }
+          if (rec?.id === FINANCES_STOCK_CLOUD_ID && rec.masterFinance && typeof rec.masterFinance === 'object') {
+            setMasterFinance(normalizeMasterFinance(rec.masterFinance));
             return;
           }
           if (rec?.id === AUDIT_LOGS_CLOUD_ID && Array.isArray(rec.logs)) {
@@ -3615,7 +3698,7 @@ export default function App() {
             <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
               <span>
-                Modo Administrador ativo para <strong>{st.name}</strong>. Você pode gerenciar outros alunos e presenças, mas <strong>não pode marcar aula para o próprio perfil</strong>.
+                Modo Administrador ativo para <strong>{st.name}</strong>. Você pode confirmar presenças marcadas de outros alunos, mas <strong>não pode marcar aula para o próprio perfil</strong>.
               </span>
             </div>
 
@@ -3664,6 +3747,7 @@ export default function App() {
                     .map(targetStudent => {
                       const isSelf = targetStudent.id === st.id;
                       const finTarget = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
+                      const hasPendingForTarget = Boolean(targetStudent.pendingCheckin?.scheduleId);
                       return (
                         <div key={targetStudent.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
                           <div className="flex items-center justify-between gap-2">
@@ -3690,7 +3774,7 @@ export default function App() {
                           </div>
 
                           <div className="flex flex-wrap gap-2 pt-1">
-                            {canPromoConfirmCheckins && (
+                            {canPromoConfirmCheckins && hasPendingForTarget && (
                               isSelf ? (
                                 <span className="px-3 py-1.5 rounded-xl bg-slate-800/70 text-slate-500 text-xs font-semibold cursor-not-allowed">
                                   Bloqueado p/ próprio perfil
@@ -3705,21 +3789,21 @@ export default function App() {
                                         classesInCurrentDegree: targetStudent.classesInCurrentDegree + 1,
                                         attendanceHistory: appendAttendanceRecord(
                                           targetStudent,
-                                          `Aula registrada • ${targetStudent.category}`,
+                                          targetStudent.pendingCheckin?.label || `Presença confirmada • ${targetStudent.category}`,
                                           actorName
                                         ),
                                         pendingCheckin: null
                                       },
                                       {
                                         type: 'PRESENCA_AULA',
-                                        description: `registrou presença (+1 aula) para ${targetStudent.name} (${targetStudent.code})`
+                                        description: `confirmou presença para ${targetStudent.name} (${targetStudent.code})`
                                       }
                                     );
-                                    notifyInfoToast(`Aula registrada para ${targetStudent.name}!`);
+                                    notifyInfoToast(`Presença confirmada para ${targetStudent.name}!`);
                                   }}
-                                  className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs"
                                 >
-                                  +1 Aula
+                                  Confirmar Presença
                                 </button>
                               )
                             )}
@@ -3781,7 +3865,7 @@ export default function App() {
                                 }}
                                 className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
                               >
-                                Confirmar +1 Aula
+                                Confirmar Presença
                               </button>
                             )
                           )}
@@ -5341,6 +5425,23 @@ export default function App() {
   ).length;
   const familyRequests = students.filter(s => s.familyRequest?.status === 'pending');
 
+  // CÁLCULO DE LUCRO DE ESTOQUE, DESPESAS (ÁGUA, LUZ, OUTRAS) E RESULTADO LÍQUIDO DO MASTER
+  const stockProfitTotal = (masterFinance.stockItems || []).reduce((acc, item) => {
+    const unitProfit = (Number(item.sellPrice) || 0) - (Number(item.costPrice) || 0);
+    return acc + unitProfit * (Number(item.soldQty) || 0);
+  }, 0);
+  const stockRevenueTotal = (masterFinance.stockItems || []).reduce((acc, item) => {
+    return acc + (Number(item.sellPrice) || 0) * (Number(item.soldQty) || 0);
+  }, 0);
+  const stockInventoryValue = (masterFinance.stockItems || []).reduce((acc, item) => {
+    return acc + (Number(item.costPrice) || 0) * (Number(item.stockQty) || 0);
+  }, 0);
+  const totalUtilityBills =
+    (Number(masterFinance.waterBill) || 0) +
+    (Number(masterFinance.electricityBill) || 0) +
+    (Number(masterFinance.otherExpenses) || 0);
+  const masterNetProfit = totalRevenue + stockProfitTotal - totalUtilityBills;
+
   const sortedFinancialStudents = [...students]
     .filter(s => {
       const stStatus = getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus;
@@ -5472,6 +5573,7 @@ export default function App() {
               icon: DollarSign
             },
             ...(isMaster ? [
+              { id: 'controle_master', label: 'Finanças & Estoque', icon: Package },
               { id: 'historico', label: `Histórico Geral (${auditLogs.length})`, icon: History },
               { id: 'config', label: 'Configurações & Senhas', icon: KeyRound }
             ] : [])
@@ -5489,6 +5591,261 @@ export default function App() {
             </button>
           ))}
         </div>
+
+        {/* ABA EXCLUSIVA DO MASTER: CONTROLE DE FINANÇAS, ÁGUA, LUZ E ESTOQUE */}
+        {activeTab === 'controle_master' && isMaster && (
+          <div className="mt-2 space-y-4">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <div className="text-[11px] text-slate-400">Receita Alunos ({currentCompetence})</div>
+                <div className="text-lg font-black text-emerald-400 mt-1">R$ {totalRevenue},00</div>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <div className="text-[11px] text-slate-400">Lucro Vendas Estoque</div>
+                <div className="text-lg font-black text-amber-400 mt-1">R$ {stockProfitTotal},00</div>
+              </div>
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+                <div className="text-[11px] text-slate-400">Água + Luz + Outros</div>
+                <div className="text-lg font-black text-red-400 mt-1">-R$ {totalUtilityBills},00</div>
+              </div>
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-3.5">
+                <div className="text-[11px] text-slate-400">Resultado Líquido</div>
+                <div className={`text-lg font-black mt-1 ${masterNetProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                  R$ {masterNetProfit},00
+                </div>
+              </div>
+            </div>
+
+            {/* DESPESAS DE ÁGUA, LUZ E OUTRAS */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <h3 className="font-bold text-sm text-amber-400">Contas do Mês (Água, Luz & Despesas)</h3>
+              <div className="grid sm:grid-cols-3 gap-3 text-xs">
+                <div>
+                  <label className="text-slate-400 block mb-1">Conta de Água (R$)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={masterFinance.waterBill}
+                    onChange={(e) => saveMasterFinance({ ...masterFinance, waterBill: Number(e.target.value) || 0 })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Conta de Luz (R$)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={masterFinance.electricityBill}
+                    onChange={(e) => saveMasterFinance({ ...masterFinance, electricityBill: Number(e.target.value) || 0 })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-white"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Outras Despesas (R$)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={masterFinance.otherExpenses}
+                    onChange={(e) => saveMasterFinance({ ...masterFinance, otherExpenses: Number(e.target.value) || 0 })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-white"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* CONTROLE DE ESTOQUE E LUCRO */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-sm text-amber-400 flex items-center gap-1.5">
+                  <Package className="w-4 h-4" /> Controle de Estoque & Lucro por Item
+                </h3>
+                <div className="text-[11px] text-slate-400">
+                  Vendido: <strong className="text-white">R$ {stockRevenueTotal},00</strong> • Custo em estoque: <strong className="text-amber-300">R$ {stockInventoryValue},00</strong>
+                </div>
+              </div>
+
+              <div className="space-y-2.5">
+                {(masterFinance.stockItems || []).map(item => {
+                  const unitProfit = (Number(item.sellPrice) || 0) - (Number(item.costPrice) || 0);
+                  const totalItemProfit = unitProfit * (Number(item.soldQty) || 0);
+                  return (
+                    <div key={item.id} className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-sm text-white">{item.name}</div>
+                          <div className="text-xs text-slate-400">
+                            Em estoque: <strong className={item.stockQty <= 3 ? 'text-red-400' : 'text-amber-300'}>{item.stockQty} un.</strong> • Vendidos: <strong className="text-white">{item.soldQty} un.</strong>
+                          </div>
+                          <div className="text-xs text-emerald-400 font-semibold">
+                            Lucro unitário: R$ {unitProfit},00 • Lucro total no item: R$ {totalItemProfit},00
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={item.stockQty <= 0}
+                          onClick={async () => {
+                            if (item.stockQty <= 0) return;
+                            const nextItems = masterFinance.stockItems.map(x =>
+                              x.id === item.id
+                                ? { ...x, stockQty: Math.max(0, x.stockQty - 1), soldQty: (Number(x.soldQty) || 0) + 1 }
+                                : x
+                            );
+                            await saveMasterFinance(
+                              { ...masterFinance, stockItems: nextItems },
+                              `registrou venda de 1x ${item.name} (lucro un.: R$ ${unitProfit},00)`
+                            );
+                            notifyInfoToast(`Venda de 1x ${item.name} registrada!`);
+                          }}
+                          className="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-xs shrink-0"
+                        >
+                          Vender 1 un.
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1 border-t border-slate-900">
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">Estoque (un.)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.stockQty}
+                            onChange={(e) => {
+                              const v = Math.max(0, Number(e.target.value) || 0);
+                              saveMasterFinance({
+                                ...masterFinance,
+                                stockItems: masterFinance.stockItems.map(x => x.id === item.id ? { ...x, stockQty: v } : x)
+                              });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">Vendidos (un.)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.soldQty}
+                            onChange={(e) => {
+                              const v = Math.max(0, Number(e.target.value) || 0);
+                              saveMasterFinance({
+                                ...masterFinance,
+                                stockItems: masterFinance.stockItems.map(x => x.id === item.id ? { ...x, soldQty: v } : x)
+                              });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">Pagou / Custo (R$)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.costPrice}
+                            onChange={(e) => {
+                              const v = Math.max(0, Number(e.target.value) || 0);
+                              saveMasterFinance({
+                                ...masterFinance,
+                                stockItems: masterFinance.stockItems.map(x => x.id === item.id ? { ...x, costPrice: v } : x)
+                              });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] text-slate-400 block mb-0.5">Vendeu / Preço (R$)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            value={item.sellPrice}
+                            onChange={(e) => {
+                              const v = Math.max(0, Number(e.target.value) || 0);
+                              saveMasterFinance({
+                                ...masterFinance,
+                                stockItems: masterFinance.stockItems.map(x => x.id === item.id ? { ...x, sellPrice: v } : x)
+                              });
+                            }}
+                            className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newStockName.trim()) return;
+                  const createdItem = {
+                    id: generateUniqueId('stk'),
+                    name: newStockName.trim(),
+                    stockQty: Math.max(0, Number(newStockQty) || 0),
+                    soldQty: 0,
+                    costPrice: Math.max(0, Number(newStockCost) || 0),
+                    sellPrice: Math.max(0, Number(newStockPrice) || 0)
+                  };
+                  await saveMasterFinance(
+                    {
+                      ...masterFinance,
+                      stockItems: [...(masterFinance.stockItems || []), createdItem]
+                    },
+                    `adicionou o item "${createdItem.name}" ao estoque`
+                  );
+                  setNewStockName('');
+                  setNewStockQty('10');
+                  setNewStockCost('0');
+                  setNewStockPrice('0');
+                }}
+                className="pt-3 border-t border-slate-800 space-y-2 text-xs"
+              >
+                <div className="font-bold text-amber-400 flex items-center gap-1">
+                  <Plus className="w-3.5 h-3.5" /> Adicionar Item ao Estoque
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome (Ex.: Camiseta)"
+                    value={newStockName}
+                    onChange={(e) => setNewStockName(e.target.value)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Qtd. estoque"
+                    value={newStockQty}
+                    onChange={(e) => setNewStockQty(e.target.value)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Custo (R$)"
+                    value={newStockCost}
+                    onChange={(e) => setNewStockCost(e.target.value)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="Venda (R$)"
+                    value={newStockPrice}
+                    onChange={(e) => setNewStockPrice(e.target.value)}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
+                >
+                  + Salvar Novo Item no Estoque
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
 
         {activeTab === 'historico' && isMaster && (
           <div className="mt-2 space-y-3">
@@ -5646,7 +6003,7 @@ export default function App() {
                             )}
                             className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
                           >
-                            Confirmar +1 Aula
+                            Confirmar Presença
                           </button>
                           <button
                             title="Remover check-in"
@@ -6177,6 +6534,7 @@ export default function App() {
                         const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                         const readyForBlue = needsBlueBeltTransition(st);
                         const bdayToday = isBirthdayToday(st.birthDate);
+                        const hasPendingCheckin = Boolean(st.pendingCheckin?.scheduleId);
                         return (
                           <div
                             key={st.id}
@@ -6292,6 +6650,25 @@ export default function App() {
                                 >
                                   WhatsApp
                                 </a>
+                                {canConfirmCheckins && hasPendingCheckin && (
+                                  <button
+                                    onClick={() => saveStudent(
+                                      {
+                                        ...st,
+                                        classesInCurrentDegree: st.classesInCurrentDegree + 1,
+                                        attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, staffActorLabel),
+                                        pendingCheckin: null
+                                      },
+                                      {
+                                        type: 'PRESENCA_AULA',
+                                        description: `confirmou presença para ${st.name} (${st.code})`
+                                      }
+                                    )}
+                                    className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold"
+                                  >
+                                    Confirmar Presença
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => { setLoggedStudentId(st.id); setPromotedPanelMode('student'); setRole('student'); }}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
