@@ -1279,7 +1279,6 @@ export default function App() {
     return Array.isArray(saved) ? saved : [];
   });
 
-  // EDIÇÃO RÁPIDA DE CHAVE PIX DIRETO NO MODAL PIX DO ALUNO
   const [editingPixKeyInModal, setEditingPixKeyInModal] = useState(false);
   const [pixKeyDraft, setPixKeyDraft] = useState('');
 
@@ -3286,7 +3285,7 @@ export default function App() {
   // PAINEL DO ALUNO (SIMPLIFICADO, FOCADO NA MARCAÇÃO DE PRESENÇA)
   // =========================================================================
   if (role === 'student') {
-    const st = currentStudent;
+    const st = currentStudent || students[0];
     if (!st) {
       return (
         <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4 gap-4">
@@ -3547,7 +3546,6 @@ export default function App() {
       );
     }
 
-    // MODO ADMINISTRADOR PARA ALUNO PROMOVIDO PELO MASTER
     if (st.isPromotedAdmin && promotedPanelMode === 'admin') {
       const promoPerms = getNormalizedAdminPermissions(st);
       const canPromoEditStudents = Boolean(promoPerms.editStudents);
@@ -4178,14 +4176,13 @@ export default function App() {
             </div>
           )}
 
-          {/* BLOCO PRINCIPAL: MARCAÇÃO DE PRESENÇA EM DESTAQUE */}
           <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3 shadow-xl">
             <div className="flex items-center justify-between">
               <div>
                 <h2 className="text-base font-black text-white flex items-center gap-1.5">
                   <Clock className="w-4 h-4 text-amber-400" /> Marcar Presença
                 </h2>
-                <p className="text-[11px] text-slate-400">Escolha o horário da aula de hoje ({todayDatePtBr()})</p>
+                <p className="text-[11px] text-slate-400">Escolha o horário da aula de hoje ({getTodayDatePtBr()})</p>
               </div>
               <span className="text-xs font-bold bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-xl text-emerald-400">
                 {st.classesInCurrentDegree} aulas
@@ -4290,7 +4287,6 @@ export default function App() {
             )}
           </div>
 
-          {/* RESUMO DO ALUNO E FAIXA */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 text-center space-y-2.5">
             <div className="flex items-center justify-center gap-3">
               <div className="relative w-16 h-16 shrink-0">
@@ -4328,7 +4324,6 @@ export default function App() {
             <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
           </div>
 
-          {/* MENSALIDADE E PAGAMENTO */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
