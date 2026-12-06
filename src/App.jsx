@@ -567,6 +567,7 @@ function formatEMV(id, value) {
 }
 
 function generatePixPayload({ key, name, city, amount, txid = '***' }) {
+  const cleanKey = String(key || '').trim() || '5a8175ab-ae1e-4866-918e-6842e331bbc0';
   const cleanName = (name || 'CRISTIANE M G NASCIMENT')
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/[^a-zA-Z0-9 ]/g, '')
@@ -580,7 +581,7 @@ function generatePixPayload({ key, name, city, amount, txid = '***' }) {
     .slice(0, 15);
 
   const cleanTxid = (txid || '***').replace(/[^a-zA-Z0-9]/g, '').slice(0, 25) || '***';
-  const merchantAccount = formatEMV('00', 'br.gov.bcb.pix') + formatEMV('01', key.trim());
+  const merchantAccount = formatEMV('00', 'br.gov.bcb.pix') + formatEMV('01', cleanKey);
   const additionalData = formatEMV('05', cleanTxid);
 
   const payload =
@@ -1154,18 +1155,15 @@ const INITIAL_CONFIG = {
 
 function normalizeConfig(parsed) {
   if (!parsed || typeof parsed !== 'object') return { ...INITIAL_CONFIG };
-  if (!parsed.pixKey || String(parsed.pixKey).includes('00.000.000')) {
-    return {
-      ...INITIAL_CONFIG,
-      ...parsed,
-      pixKey: INITIAL_CONFIG.pixKey,
-      pixBeneficiary: INITIAL_CONFIG.pixBeneficiary,
-      pixFullName: INITIAL_CONFIG.pixFullName,
-      pixCity: INITIAL_CONFIG.pixCity,
-      whatsappNumber: INITIAL_CONFIG.whatsappNumber
-    };
-  }
-  return { ...INITIAL_CONFIG, ...parsed };
+  return {
+    ...INITIAL_CONFIG,
+    ...parsed,
+    pixKey: parsed.pixKey !== undefined ? String(parsed.pixKey) : INITIAL_CONFIG.pixKey,
+    pixBeneficiary: parsed.pixBeneficiary || INITIAL_CONFIG.pixBeneficiary,
+    pixFullName: parsed.pixFullName || INITIAL_CONFIG.pixFullName,
+    pixCity: parsed.pixCity || INITIAL_CONFIG.pixCity,
+    whatsappNumber: parsed.whatsappNumber || INITIAL_CONFIG.whatsappNumber
+  };
 }
 
 function extractRecord(row) {
@@ -1281,6 +1279,10 @@ export default function App() {
     return Array.isArray(saved) ? saved : [];
   });
 
+  // EDIÇÃO RÁPIDA DE CHAVE PIX DIRETO NO MODAL PIX DO ALUNO
+  const [editingPixKeyInModal, setEditingPixKeyInModal] = useState(false);
+  const [pixKeyDraft, setPixKeyDraft] = useState('');
+
   const studentsRef = useRef(students);
   studentsRef.current = students;
 
@@ -1296,8 +1298,6 @@ export default function App() {
   const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
   const [staffActiveScheduleId, setStaffActiveScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
   const [profTab, setProfTab] = useState('chamada');
-
-  // MODO ATIVO DO ALUNO PROMOVIDO A ADMIN ('student' | 'admin')
   const [promotedPanelMode, setPromotedPanelMode] = useState('student');
 
   const [newSchedTime, setNewSchedTime] = useState('18:30');
@@ -1491,6 +1491,7 @@ export default function App() {
       setShowPreRegModal(false);
       setShowPassModal(false);
       setShowPixModal(false);
+      setEditingPixKeyInModal(false);
       setShowForgotModal(false);
       setShowFamilyReqModal(false);
       setShowInstallModal(false);
@@ -2521,9 +2522,6 @@ export default function App() {
     );
   };
 
-  // =========================================================================
-  // TELA DE FICHA CADASTRAL DO ALUNO
-  // =========================================================================
   if (role === 'complete_prereg') {
     const pr =
       preRegs.find(p => p.token === activePreRegToken) ||
@@ -3285,7 +3283,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // PAINEL DO ALUNO (INCLUINDO ALTERNÂNCIA PARA ADMIN QUANDO PROMOVIDO PELO MASTER)
+  // PAINEL DO ALUNO (SIMPLIFICADO, FOCADO NA MARCAÇÃO DE PRESENÇA)
   // =========================================================================
   if (role === 'student') {
     const st = currentStudent;
@@ -3549,7 +3547,7 @@ export default function App() {
       );
     }
 
-    // SE O ALUNO FOI PROMOVIDO A ADMIN E ESTÁ NO MODO ADMINISTRADOR
+    // MODO ADMINISTRADOR PARA ALUNO PROMOVIDO PELO MASTER
     if (st.isPromotedAdmin && promotedPanelMode === 'admin') {
       const promoPerms = getNormalizedAdminPermissions(st);
       const canPromoEditStudents = Boolean(promoPerms.editStudents);
@@ -4050,14 +4048,13 @@ export default function App() {
       ? getAdultClassesPerDegree(st.beltId)
       : getKidsClassesPerDegree(st.age, st.beltId);
     const remainingClasses = targetClasses > 0 ? Math.max(0, targetClasses - st.classesInCurrentDegree) : 0;
-    const progressPct = targetClasses > 0 ? Math.min(100, Math.round((st.classesInCurrentDegree / targetClasses) * 100)) : 100;
     const beltName = isAdultBelt
       ? (ADULT_BELTS.find(b => b.id === st.beltId)?.name || 'Branca')
       : (KIDS_BELTS.find(b => b.id === st.beltId)?.name || 'Branca');
 
     const activeCheckin = st.pendingCheckin || null;
     const selectedSched = schedules.find(sc => sc.id === studentSelectedScheduleId) || schedules[0];
-    const recentAttendance = Array.isArray(st.attendanceHistory) ? st.attendanceHistory.slice(0, 5) : [];
+    const recentAttendance = Array.isArray(st.attendanceHistory) ? st.attendanceHistory.slice(0, 3) : [];
 
     const familyPlan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
     const isAwaitingApproval = fin.paymentStatus === 'Aguardando aprovação';
@@ -4118,7 +4115,7 @@ export default function App() {
               className="w-full py-2.5 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 transition"
             >
               <Download className="w-4 h-4" />
-              Instalar App da Krya BJJ na Tela Inicial
+              Instalar App na Tela Inicial
             </button>
           )}
 
@@ -4133,17 +4130,17 @@ export default function App() {
                 <div>
                   <strong className="block">
                     {fin.medicalReportExpired
-                      ? 'Prazo de 30 dias para o laudo vencido — Check-in bloqueado!'
-                      : `Prazo de 30 dias para enviar o laudo (${fin.medicalReportDaysRemaining} dia(s) restante(s))`}
+                      ? 'Prazo de 30 dias para o laudo vencido — Presença bloqueada'
+                      : `Prazo de 30 dias para enviar o laudo (${fin.medicalReportDaysRemaining} dia(s))`}
                   </strong>
                   {fin.medicalReportExpired
-                    ? 'Anexe agora a foto do laudo médico autorizando a prática do Jiu-Jitsu para liberar novamente suas marcações de aula.'
-                    : `Treinando sob cuidado até ${fin.medicalReportDeadlineStr}. Envie a foto do laudo médico autorizando o Jiu-Jitsu antes do prazo para evitar bloqueio.`}
+                    ? 'Envie a foto do laudo médico para voltar a marcar presença.'
+                    : `Prazo até ${fin.deadlineStr} para anexar o laudo médico.`}
                 </div>
               </div>
-              <label className="w-full py-2.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition">
+              <label className="w-full py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition">
                 <FileText className="w-4 h-4" />
-                Anexar Foto do Laudo Médico Agora
+                Anexar Laudo Médico
                 <input
                   type="file"
                   accept="image/*"
@@ -4170,124 +4167,48 @@ export default function App() {
               <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
               <div className="text-xs text-red-200 leading-relaxed">
                 <strong className="text-red-300 block">
-                  {isAwaitingApproval ? 'Aguardando confirmação do pagamento' : 'Acesso temporariamente suspenso'}
+                  {isAwaitingApproval ? 'Pagamento em análise' : 'Presença bloqueada por mensalidade'}
                 </strong>
                 {fin.isDependent
-                  ? `A mensalidade do Plano Familiar (Titular: ${fin.titular.name}) está ${isAwaitingApproval ? 'aguardando aprovação' : 'pendente'}. O check-in será liberado assim que a administração confirmar o pagamento do titular.`
+                  ? `Aguardando confirmação do pagamento do titular (${fin.titular.name}).`
                   : isAwaitingApproval
-                  ? `Pagamento via ${pendingMethod} informado. O check-in será liberado automaticamente assim que o administrador da Krya BJJ confirmar o recebimento.`
-                  : 'Sua mensalidade está vencida ou pendente. Escolha a forma de pagamento abaixo e aguarde a aprovação do administrador para liberar o check-in.'}
+                  ? `Forma escolhida: ${pendingMethod}. Aguardando confirmação da academia.`
+                  : 'Regularize a mensalidade abaixo para marcar presença.'}
               </div>
             </div>
           )}
 
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-5 text-center shadow-xl">
-            <div className="relative w-28 h-28 mx-auto mb-3">
-              {st.photo ? (
-                <img src={st.photo} alt={st.name} className="w-28 h-28 rounded-full object-cover border-4 border-amber-500/50 shadow-lg" />
-              ) : (
-                <div className="w-28 h-28 rounded-full bg-slate-800 border-2 border-dashed border-slate-600 flex flex-col items-center justify-center text-slate-400">
-                  <Camera className="w-7 h-7 mb-1 text-amber-400" />
-                  <span className="text-[10px]">Sem Foto</span>
-                </div>
-              )}
-              <label className="absolute bottom-0 right-0 bg-amber-500 hover:bg-amber-400 text-slate-950 p-2 rounded-full cursor-pointer shadow-md">
-                <Camera className="w-4 h-4" />
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={async (e) => {
-                    if (e.target.files?.[0]) {
-                      const compressed = await compressImage(e.target.files[0], 300, 0.75);
-                      saveStudent({ ...st, photo: compressed });
-                    }
-                  }}
-                />
-              </label>
-            </div>
-
-            <h2 className="text-xl font-black text-white">{st.name}</h2>
-            <p className="text-xs text-slate-400 mb-3">{st.age} anos • {st.category}</p>
-
-            <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
-
-            <div className="grid grid-cols-3 gap-2 mt-4">
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5">
-                <div className="text-[10px] text-slate-400 uppercase">Faixa Atual</div>
-                <div className="text-xs font-bold text-white mt-0.5">{beltName}</div>
-              </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5">
-                <div className="text-[10px] text-slate-400 uppercase">Graus</div>
-                <div className="text-sm font-black text-amber-400 mt-0.5">{st.degrees}º Grau</div>
-              </div>
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-2.5">
-                <div className="text-[10px] text-slate-400 uppercase">Faltam</div>
-                <div className="text-sm font-black text-emerald-400 mt-0.5">
-                  {targetClasses > 0 ? `${remainingClasses} aulas` : 'IBJJF'}
-                </div>
-              </div>
-            </div>
-
-            {targetClasses > 0 && (
-              <div className="mt-3 text-left">
-                <div className="flex justify-between text-[11px] text-slate-400 mb-1">
-                  <span>Progresso para o próximo grau</span>
-                  <span className="text-white font-semibold">{st.classesInCurrentDegree} / {targetClasses} aulas</span>
-                </div>
-                <div className="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
-                  <div className="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all" style={{ width: `${progressPct}%` }} />
-                </div>
-              </div>
-            )}
-
-            {!isAdultBelt && (
-              <div className="mt-3 text-[11px] text-slate-400 bg-slate-950/70 rounded-xl py-1.5 px-3 flex justify-between">
-                <span>Tempo na faixa (mín. 6 meses):</span>
-                <span className={st.monthsInBelt >= 6 ? 'text-emerald-400 font-bold' : 'text-amber-300 font-semibold'}>
-                  {st.monthsInBelt} / 6 meses
-                </span>
-              </div>
-            )}
-
-            {recentAttendance.length > 0 && (
-              <div className="mt-3 pt-3 border-t border-slate-800 text-left space-y-1.5">
-                <div className="text-[11px] font-bold text-slate-400 uppercase">Últimas presenças confirmadas</div>
-                {recentAttendance.map(att => (
-                  <div key={att.id} className="text-[11px] text-slate-300 bg-slate-950/80 rounded-lg px-2.5 py-1.5 flex justify-between gap-2">
-                    <span className="truncate">{att.label}</span>
-                    <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
+          {/* BLOCO PRINCIPAL: MARCAÇÃO DE PRESENÇA EM DESTAQUE */}
+          <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3 shadow-xl">
             <div className="flex items-center justify-between">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
-                <Clock className="w-4 h-4" /> Horários de Treino • Check-in
-              </h3>
-              <span className="text-[11px] text-slate-400">{new Date().toLocaleDateString('pt-BR')}</span>
+              <div>
+                <h2 className="text-base font-black text-white flex items-center gap-1.5">
+                  <Clock className="w-4 h-4 text-amber-400" /> Marcar Presença
+                </h2>
+                <p className="text-[11px] text-slate-400">Escolha o horário da aula de hoje ({todayDatePtBr()})</p>
+              </div>
+              <span className="text-xs font-bold bg-slate-950 border border-slate-800 px-2.5 py-1 rounded-xl text-emerald-400">
+                {st.classesInCurrentDegree} aulas
+              </span>
             </div>
 
             {activeCheckin ? (
-              <div className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3.5 space-y-2.5 text-center">
-                <div className="flex items-center justify-center gap-2 text-emerald-400 font-bold text-sm">
-                  <CheckCircle2 className="w-5 h-5" /> Presença Marcada!
+              <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-4 space-y-2.5 text-center">
+                <div className="flex items-center justify-center gap-2 text-emerald-400 font-black text-sm">
+                  <CheckCircle2 className="w-5 h-5" /> Presença Enviada!
                 </div>
                 <p className="text-xs text-slate-200">
-                  Horário escolhido: <strong className="text-amber-300">{activeCheckin.label}</strong>
+                  Aula: <strong className="text-amber-300">{activeCheckin.label}</strong>
                 </p>
                 <p className="text-[11px] text-slate-400">
-                  Aguardando confirmação do professor ou administrador na aula.
+                  O professor confirmará sua presença no tatame.
                 </p>
                 <button
                   type="button"
                   onClick={() => saveStudent({ ...st, pendingCheckin: null })}
                   className="text-xs text-red-300 hover:text-red-200 underline pt-1"
                 >
-                  Cancelar e escolher outro horário
+                  Trocar horário
                 </button>
               </div>
             ) : (
@@ -4305,7 +4226,7 @@ export default function App() {
                           fin.isBlocked
                             ? 'bg-slate-950/50 border-slate-800/60 opacity-50 cursor-not-allowed'
                             : isSelected
-                            ? 'bg-amber-500/15 border-amber-500 text-white'
+                            ? 'bg-amber-500/20 border-amber-400 text-white'
                             : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                         }`}
                       >
@@ -4340,8 +4261,9 @@ export default function App() {
                         date: getTodayDatePtBr()
                       }
                     });
+                    notifyInfoToast('Presença marcada! Aguarde confirmação do professor.');
                   }}
-                  className={`w-full py-3.5 rounded-2xl font-bold text-sm flex items-center justify-center gap-2 transition ${
+                  className={`w-full py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 transition ${
                     fin.isBlocked
                       ? 'bg-red-950/60 text-red-300 border border-red-800/60 cursor-not-allowed'
                       : 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-lg'
@@ -4349,54 +4271,86 @@ export default function App() {
                 >
                   <CheckCircle2 className="w-5 h-5" />
                   {fin.isBlocked
-                    ? (fin.medicalReportExpired
-                        ? 'Check-in Bloqueado (Envie o Laudo Médico)'
-                        : isAwaitingApproval
-                        ? 'Check-in Bloqueado (Aguardando Aprovação do Pagamento)'
-                        : 'Check-in Bloqueado (Pendência Financeira)')
+                    ? 'Presença Bloqueada'
                     : `Marcar Presença (${selectedSched?.time || ''})`}
                 </button>
               </>
             )}
+
+            {recentAttendance.length > 0 && (
+              <div className="pt-2 border-t border-slate-800 space-y-1">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">Últimas presenças</div>
+                {recentAttendance.map(att => (
+                  <div key={att.id} className="text-[11px] text-slate-300 flex justify-between gap-2">
+                    <span className="truncate">{att.label}</span>
+                    <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
+          {/* RESUMO DO ALUNO E FAIXA */}
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 text-center space-y-2.5">
+            <div className="flex items-center justify-center gap-3">
+              <div className="relative w-16 h-16 shrink-0">
+                {st.photo ? (
+                  <img src={st.photo} alt={st.name} className="w-16 h-16 rounded-full object-cover border-2 border-amber-500/50" />
+                ) : (
+                  <div className="w-16 h-16 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center font-black text-lg text-amber-400">
+                    {st.name[0]}
+                  </div>
+                )}
+                <label className="absolute -bottom-1 -right-1 bg-amber-500 text-slate-950 p-1.5 rounded-full cursor-pointer">
+                  <Camera className="w-3 h-3" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={async (e) => {
+                      if (e.target.files?.[0]) {
+                        const compressed = await compressImage(e.target.files[0], 300, 0.75);
+                        saveStudent({ ...st, photo: compressed });
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="text-left min-w-0">
+                <h3 className="text-base font-black text-white truncate">{st.name}</h3>
+                <p className="text-xs text-slate-400">{st.category} • {beltName} ({st.degrees}º grau)</p>
+                <p className="text-[11px] text-emerald-400 font-semibold">
+                  {targetClasses > 0 ? `Faltam ${remainingClasses} aulas p/ próx. grau` : 'Faixa Preta IBJJF'}
+                </p>
+              </div>
+            </div>
+
+            <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
+          </div>
+
+          {/* MENSALIDADE E PAGAMENTO */}
           <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-xs text-slate-400">
                   {fin.isDependent
-                    ? `Plano Familiar • Dependente de ${fin.titular.name}`
+                    ? `Plano Familiar • Titular: ${fin.titular.name}`
                     : familyPlan
-                    ? `Plano Familiar (Titular) • Venc. Dia ${st.dueDay}`
-                    : `Mensalidade • Vencimento Dia ${st.dueDay}`}
+                    ? `Plano Familiar • Venc. dia ${st.dueDay}`
+                    : `Mensalidade • Venc. dia ${st.dueDay}`}
                 </div>
                 <div className="text-lg font-black text-white">
                   {fin.isDependent
-                    ? 'R$ 0,00 (Incluso no Plano)'
-                    : fin.isProportional && fin.paymentStatus !== 'Em dia'
-                    ? `R$ ${fin.chargeAmount},00 (Prop. ${fin.chargeDays}d)`
+                    ? 'R$ 0,00 (Incluso)'
                     : `R$ ${fin.paymentStatus !== 'Em dia' ? fin.chargeAmount : st.fee},00`}
                 </div>
                 {!fin.isDependent && fin.paymentStatus !== 'Em dia' && fin.discountApplied > 0 && (
                   <div className="text-[11px] text-emerald-400 font-semibold">
-                    Crédito abatido: -R$ {fin.discountApplied},00 (saldo restante: R$ {Math.max(0, fin.creditBalance - fin.discountApplied)},00)
+                    Crédito abatido: -R$ {fin.discountApplied},00
                   </div>
-                )}
-                {!fin.isDependent && fin.paymentStatus === 'Em dia' && fin.creditBalance > 0 && (
-                  <div className="text-[11px] text-emerald-400 font-semibold">
-                    Crédito disponível p/ próximo mês: R$ {fin.creditBalance},00
-                  </div>
-                )}
-                {!fin.isDependent && fin.isProportional && fin.paymentStatus !== 'Em dia' && (
-                  <div className="text-[11px] text-amber-300">
-                    Cheio: R$ {st.fee},00 • Próx. venc.: {fin.nextDueDateStr}
-                  </div>
-                )}
-                {familyPlan && (
-                  <div className="text-[11px] text-amber-300 font-semibold">{familyPlan.name}</div>
                 )}
               </div>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold text-center ${
+              <span className={`px-3 py-1 rounded-full text-xs font-bold ${
                 fin.paymentStatus === 'Em dia'
                   ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                   : isAwaitingApproval
@@ -4408,47 +4362,20 @@ export default function App() {
             </div>
 
             {!fin.isDependent && isAwaitingApproval && (
-              <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-3 space-y-2.5">
-                {pendingMethod === 'Pix' ? (
-                  <>
-                    <p className="text-xs text-blue-200 leading-relaxed">
-                      Pagamento via <strong>Pix</strong> está <strong>aguardando aprovação do administrador da Krya BJJ</strong>. Envie o comprovante no WhatsApp para agilizar:
-                    </p>
-                    <a
-                      href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2 transition"
-                    >
-                      Enviar Comprovante no WhatsApp da Krya BJJ
-                    </a>
-                    <button
-                      onClick={() => {
-                        setPayModalStep('pix');
-                        setShowPixModal(true);
-                      }}
-                      className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold"
-                    >
-                      Ver Código Pix Novamente
-                    </button>
-                  </>
-                ) : (
-                  <p className="text-xs text-blue-200 leading-relaxed">
-                    Forma escolhida: <strong>{pendingMethod}</strong>. Efetue o pagamento na recepção da Krya BJJ e aguarde o administrador aprovar no painel.
-                  </p>
+              <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-3 space-y-2">
+                <p className="text-xs text-blue-200">
+                  Pagamento via <strong>{pendingMethod}</strong> aguardando confirmação.
+                </p>
+                {pendingMethod === 'Pix' && (
+                  <a
+                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2"
+                  >
+                    Enviar Comprovante no WhatsApp
+                  </a>
                 )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayModalStep('choose');
-                    setCopiedPix(false);
-                    setShowPixModal(true);
-                  }}
-                  className="w-full py-1.5 text-[11px] text-slate-400 hover:text-amber-300 underline"
-                >
-                  Trocar forma de pagamento
-                </button>
               </div>
             )}
 
@@ -4456,72 +4383,29 @@ export default function App() {
               <button
                 onClick={() => {
                   setCopiedPix(false);
+                  setEditingPixKeyInModal(false);
+                  setPixKeyDraft(config.pixKey || '');
                   setPayModalStep('choose');
                   setShowPixModal(true);
                 }}
                 className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg"
               >
-                <DollarSign className="w-4 h-4" /> Aperte aqui para fazer o pagamento (R$ {fin.chargeAmount},00)
+                <DollarSign className="w-4 h-4" /> Pagar Mensalidade (R$ {fin.chargeAmount},00)
               </button>
             )}
 
-            {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status === 'pending' && (
-              <div className="w-full py-3 px-4 rounded-xl bg-slate-800/80 border border-amber-500/30 text-amber-300 text-xs font-semibold text-center">
-                Pagamento temporariamente travado — aguardando aprovação do Plano Familiar pela Krya BJJ.
-              </div>
+            {(!st.familyRole || st.familyRole === 'individual') && st.familyRequest?.status !== 'pending' && (
+              <button
+                onClick={() => {
+                  setReqFamilyPlanId('1a_1k');
+                  setReqFamilyMembers('');
+                  setShowFamilyReqModal(true);
+                }}
+                className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold transition"
+              >
+                Solicitar Plano Familiar
+              </button>
             )}
-
-            {(!st.familyRole || st.familyRole === 'individual') && (
-              st.familyRequest?.status === 'pending' ? (
-                <div className="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5 text-center">
-                  Solicitação de <strong>{getFamilyPlanById(st.familyRequest.planId)?.name}</strong> em análise pela Krya BJJ.
-                </div>
-              ) : (
-                <button
-                  onClick={() => {
-                    setReqFamilyPlanId('1a_1k');
-                    setReqFamilyMembers('');
-                    setShowFamilyReqModal(true);
-                  }}
-                  className="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs font-bold transition"
-                >
-                  Solicitar Plano Familiar (2 a 4 pessoas)
-                </button>
-              )
-            )}
-          </div>
-
-          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Professores Krya BJJ</h3>
-            <div className="space-y-2.5">
-              {onlyProfessors.map(prof => {
-                const pb = ADULT_BELTS.find(b => b.id === prof.beltId) || ADULT_BELTS[4];
-                const profAge = calculateExactAgeFromBirthDate(prof.birthDate);
-                return (
-                  <div key={prof.id} className="flex items-center gap-3 bg-slate-950 p-2.5 rounded-2xl border border-slate-800">
-                    {prof.photo ? (
-                      <img src={prof.photo} alt={prof.name} className="w-12 h-12 rounded-full object-cover border border-amber-500/40" />
-                    ) : (
-                      <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400">
-                        {prof.name.replace('Prof. ', '')[0]}
-                      </div>
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div className="font-bold text-sm text-white truncate">
-                        {prof.name}
-                        {profAge !== null && (
-                          <span className="text-xs font-semibold text-amber-300 ml-1.5">• {profAge} anos</span>
-                        )}
-                      </div>
-                      <div className="text-[11px] text-slate-400 truncate">{prof.classes}</div>
-                      <span className="inline-block mt-1 text-[10px] px-2 py-0.5 rounded bg-slate-800 text-amber-300">
-                        Faixa {pb.name} • {prof.degrees}º Grau
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
           </div>
         </div>
 
@@ -4543,9 +4427,6 @@ export default function App() {
               className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
             >
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
-              <p className="text-xs text-slate-400">
-                Escolha o combo e informe os nomes dos familiares. A administração da Krya BJJ fará a aprovação e o vínculo antes de liberar o pagamento.
-              </p>
               <select
                 value={reqFamilyPlanId}
                 onChange={(e) => setReqFamilyPlanId(e.target.value)}
@@ -4560,7 +4441,7 @@ export default function App() {
               <input
                 type="text"
                 required
-                placeholder="Nomes dos familiares (Ex.: Maria e Pedro)"
+                placeholder="Nomes dos familiares"
                 value={reqFamilyMembers}
                 onChange={(e) => setReqFamilyMembers(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm"
@@ -4592,24 +4473,67 @@ export default function App() {
                   {payModalStep === 'choose' ? 'Escolha como pagar' : 'Pagamento Pix • Krya BJJ'}
                 </h3>
                 <button
-                  onClick={() => setShowPixModal(false)}
+                  onClick={() => { setShowPixModal(false); setEditingPixKeyInModal(false); }}
                   className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1.5">
                 <div className="text-slate-400">
                   Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong>
-                  {fin.isProportional && (
-                    <span className="text-amber-300"> ({fin.chargeDays}d até {fin.nextDueDateStr})</span>
-                  )}
                 </div>
                 {payModalStep === 'pix' && (
-                  <div className="text-slate-400">
-                    Favorecido: <strong className="text-slate-200">{config.pixFullName || config.pixBeneficiary}</strong>
-                  </div>
+                  <>
+                    <div className="text-slate-400">
+                      Favorecido: <strong className="text-slate-200">{config.pixFullName || config.pixBeneficiary}</strong>
+                    </div>
+                    <div className="text-[11px] font-mono text-amber-300 break-all">
+                      Chave PIX: {config.pixKey}
+                    </div>
+                    {!editingPixKeyInModal ? (
+                      <button
+                        type="button"
+                        onClick={() => { setPixKeyDraft(config.pixKey || ''); setEditingPixKeyInModal(true); }}
+                        className="text-[11px] text-amber-400 hover:text-amber-300 underline font-semibold"
+                      >
+                        Alterar chave PIX agora
+                      </button>
+                    ) : (
+                      <div className="pt-1 space-y-1.5 text-left">
+                        <input
+                          type="text"
+                          value={pixKeyDraft}
+                          onChange={(e) => setPixKeyDraft(e.target.value)}
+                          placeholder="Digite a nova chave PIX"
+                          className="w-full bg-slate-900 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs font-mono text-white"
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setEditingPixKeyInModal(false)}
+                            className="flex-1 py-1.5 rounded-lg bg-slate-800 text-[11px] font-bold"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!pixKeyDraft.trim()) return;
+                              await saveConfig({ ...config, pixKey: pixKeyDraft.trim() });
+                              setEditingPixKeyInModal(false);
+                              setCopiedPix(false);
+                              notifyInfoToast('Chave PIX atualizada!');
+                            }}
+                            className="flex-1 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-[11px] font-black"
+                          >
+                            Salvar Chave PIX
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -4629,7 +4553,7 @@ export default function App() {
                       </div>
                       <div>
                         <div className="font-bold text-sm text-white">Pix</div>
-                        <div className="text-[11px] text-slate-400">Gera QR Code e Copia e Cola</div>
+                        <div className="text-[11px] text-slate-400">QR Code e Copia e Cola</div>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-emerald-400" />
@@ -4653,7 +4577,7 @@ export default function App() {
                       </div>
                       <div>
                         <div className="font-bold text-sm text-white">Cartão (Crédito / Débito)</div>
-                        <div className="text-[11px] text-slate-400">Passar na maquininha da academia</div>
+                        <div className="text-[11px] text-slate-400">Maquininha da academia</div>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-amber-400" />
@@ -4677,15 +4601,11 @@ export default function App() {
                       </div>
                       <div>
                         <div className="font-bold text-sm text-white">Dinheiro</div>
-                        <div className="text-[11px] text-slate-400">Pagar presencialmente na recepção</div>
+                        <div className="text-[11px] text-slate-400">Recepção da academia</div>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-blue-400" />
                   </button>
-
-                  <p className="text-[11px] text-slate-400 text-center pt-1">
-                    Em todas as opções, o pagamento será confirmado pelo administrador da Krya BJJ.
-                  </p>
                 </div>
               ) : (
                 <>
@@ -4711,7 +4631,7 @@ export default function App() {
                     className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
                   >
                     {copiedPix ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    {copiedPix ? 'Código Pix Copiado! Pague no seu banco' : 'Copiar Pix Copia e Cola'}
+                    {copiedPix ? 'Código Pix Copiado!' : 'Copiar Pix Copia e Cola'}
                   </button>
 
                   <a
@@ -4730,7 +4650,7 @@ export default function App() {
                     }}
                     className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
                   >
-                    Enviar Comprovante no WhatsApp da Krya BJJ
+                    Enviar Comprovante no WhatsApp
                   </a>
 
                   <button
@@ -4788,7 +4708,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // CELULAR DO PROFESSOR (SEM "+1 AULA" AVULSO NA LISTA GERAL)
+  // CELULAR DO PROFESSOR (APENAS CONFIRMAR PRESENÇA, SEM ACRESCENTAR AULA AVULSA)
   // =========================================================================
   if (role === 'prof') {
     const profLabel = actorName;
@@ -6377,24 +6297,6 @@ export default function App() {
                                 >
                                   WhatsApp
                                 </a>
-                                {canConfirmCheckins && (
-                                  <button
-                                    onClick={() => saveStudent(
-                                      {
-                                        ...st,
-                                        classesInCurrentDegree: st.classesInCurrentDegree + 1,
-                                        attendanceHistory: appendAttendanceRecord(st, `Chamada avulsa • ${st.category}`, staffActorLabel)
-                                      },
-                                      {
-                                        type: 'PRESENCA_AULA',
-                                        description: `marcou +1 aula para ${st.name} (${st.code})`
-                                      }
-                                    )}
-                                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold"
-                                  >
-                                    +Aula
-                                  </button>
-                                )}
                                 <button
                                   onClick={() => { setLoggedStudentId(st.id); setPromotedPanelMode('student'); setRole('student'); }}
                                   className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
@@ -7081,6 +6983,24 @@ export default function App() {
             </div>
             <div className="grid sm:grid-cols-2 gap-3 text-xs pt-2">
               <div>
+                <label className="text-slate-400 block mb-1">Chave Pix da Academia (Alterável a qualquer momento)</label>
+                <input
+                  type="text"
+                  value={config.pixKey}
+                  onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-slate-400 block mb-1">Beneficiário Pix</label>
+                <input
+                  type="text"
+                  value={config.pixBeneficiary}
+                  onChange={(e) => saveConfig({ ...config, pixBeneficiary: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
                 <label className="text-slate-400 block mb-1">Valor Padrão por Aula do Professor (R$)</label>
                 <input
                   type="number"
@@ -7098,24 +7018,6 @@ export default function App() {
                   max={15}
                   value={config.dueToleranceDays ?? 3}
                   onChange={(e) => saveConfig({ ...config, dueToleranceDays: Number(e.target.value) })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="text-slate-400 block mb-1">Chave Pix da Academia</label>
-                <input
-                  type="text"
-                  value={config.pixKey}
-                  onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
-                />
-              </div>
-              <div>
-                <label className="text-slate-400 block mb-1">Beneficiário Pix</label>
-                <input
-                  type="text"
-                  value={config.pixBeneficiary}
-                  onChange={(e) => saveConfig({ ...config, pixBeneficiary: e.target.value })}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
@@ -7602,7 +7504,6 @@ export default function App() {
               </button>
             </div>
 
-            {/* PROMOVER PERFIL PARA ADMIN (EXCLUSIVO DO MASTER) */}
             {isMaster && (
               <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2">
                 <div className="flex items-center justify-between gap-2">
