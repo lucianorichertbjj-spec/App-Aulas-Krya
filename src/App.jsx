@@ -819,7 +819,7 @@ function buildReceiptWhatsAppLink(academyPhone, student, amountOverride = null) 
   const plan = student.familyRole === 'titular' ? getFamilyPlanById(student.familyPlanId) : null;
   const planLine = plan ? `\nPlano Familiar: ${plan.name}` : '';
   const finalAmount = amountOverride !== null && amountOverride !== undefined ? amountOverride : student.fee;
-  const msg = `Olá Krya BJJ! Segue o comprovante do pagamento Pix da mensalidade:\n\nAluno: ${student.name}\nCódigo: ${student.code}${planLine}\nValor: R$ ${finalAmount},00`;
+  const msg = `Olá Krya BJJ! Segue o comprovante do pagamento da mensalidade:\n\nAluno: ${student.name}\nCódigo: ${student.code}${planLine}\nValor: R$ ${finalAmount},00`;
   return `https://wa.me/55${digits}?text=${encodeURIComponent(msg)}`;
 }
 
@@ -1322,7 +1322,6 @@ export default function App() {
     return Array.isArray(saved) ? saved : [];
   });
 
-  // CAMPOS PARA NOVO ITEM DE ESTOQUE NO PAINEL DO MASTER
   const [newStockName, setNewStockName] = useState('');
   const [newStockQty, setNewStockQty] = useState('10');
   const [newStockCost, setNewStockCost] = useState('0');
@@ -3983,7 +3982,7 @@ export default function App() {
                           )}
                           className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold"
                         >
-                          Aprovar / Baixa
+                          Autorizar Baixa
                         </button>
                       )}
                     </div>
@@ -4140,7 +4139,7 @@ export default function App() {
 
     const familyPlan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
     const isAwaitingApproval = fin.paymentStatus === 'Aguardando aprovação';
-    const pendingMethod = st.pendingPaymentMethod || 'Pix';
+    const pendingMethod = st.pendingPaymentMethod || 'Dinheiro';
 
     const pixPayload = generatePixPayload({
       key: config.pixKey,
@@ -4249,13 +4248,13 @@ export default function App() {
               <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
               <div className="text-xs text-red-200 leading-relaxed">
                 <strong className="text-red-300 block">
-                  {isAwaitingApproval ? 'Pagamento em análise' : 'Presença bloqueada por mensalidade'}
+                  {isAwaitingApproval ? 'Aguardando autorização do pagamento' : 'Presença bloqueada por mensalidade'}
                 </strong>
                 {fin.isDependent
-                  ? `Aguardando confirmação do pagamento do titular (${fin.titular.name}).`
+                  ? `Aguardando regularização do titular (${fin.titular.name}).`
                   : isAwaitingApproval
-                  ? `Forma escolhida: ${pendingMethod}. Aguardando confirmação da academia.`
-                  : 'Regularize a mensalidade abaixo para marcar presença.'}
+                  ? `Pagamento em ${pendingMethod} registrado. Aguarde o administrador ou master autorizar a baixa para liberar as aulas.`
+                  : 'Efetue o pagamento via Pix/Cartão (baixa automática pelo banco/webhook) ou informe Dinheiro para autorização do admin/master.'}
               </div>
             </div>
           )}
@@ -4436,29 +4435,19 @@ export default function App() {
                   ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                   : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
               }`}>
-                {isAwaitingApproval ? 'Aguardando aprovação' : fin.paymentStatus}
+                {isAwaitingApproval ? 'Aguardando autorização' : fin.paymentStatus}
               </span>
             </div>
 
             {!fin.isDependent && isAwaitingApproval && (
               <div className="bg-blue-500/10 border border-blue-500/30 rounded-2xl p-3 space-y-2">
                 <p className="text-xs text-blue-200">
-                  Pagamento via <strong>{pendingMethod}</strong> aguardando confirmação.
+                  Pagamento em <strong>{pendingMethod}</strong> aguardando autorização do administrador ou master. Assim que autorizado, as aulas são liberadas na hora.
                 </p>
-                {pendingMethod === 'Pix' && (
-                  <a
-                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs flex items-center justify-center gap-2"
-                  >
-                    Enviar Comprovante no WhatsApp
-                  </a>
-                )}
               </div>
             )}
 
-            {!fin.isDependent && fin.paymentStatus !== 'Em dia' && !isAwaitingApproval && st.familyRequest?.status !== 'pending' && (
+            {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status !== 'pending' && (
               <button
                 onClick={() => {
                   setCopiedPix(false);
@@ -4571,6 +4560,9 @@ export default function App() {
                     <div className="text-[11px] font-mono text-amber-300 break-all">
                       Chave PIX: {config.pixKey}
                     </div>
+                    <div className="text-[11px] text-emerald-300">
+                      A baixa automática ocorre assim que o banco confirmar o pagamento via webhook.
+                    </div>
                     {!editingPixKeyInModal ? (
                       <button
                         type="button"
@@ -4631,8 +4623,8 @@ export default function App() {
                         <QrCode className="w-5 h-5" />
                       </div>
                       <div>
-                        <div className="font-bold text-sm text-white">Pix</div>
-                        <div className="text-[11px] text-slate-400">QR Code e Copia e Cola</div>
+                        <div className="font-bold text-sm text-white">Pix (Baixa Automática pelo Banco)</div>
+                        <div className="text-[11px] text-slate-400">QR Code e Copia e Cola • Libera ao confirmar no banco</div>
                       </div>
                     </div>
                     <ChevronRight className="w-4 h-4 text-emerald-400" />
@@ -4641,49 +4633,32 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      saveStudent({
-                        ...st,
-                        paymentStatus: 'Aguardando aprovação',
-                        pendingPaymentMethod: 'Cartão (Crédito/Débito)'
-                      });
+                      saveStudent(
+                        {
+                          ...st,
+                          paymentStatus: 'Aguardando aprovação',
+                          pendingPaymentMethod: 'Dinheiro'
+                        },
+                        {
+                          type: 'PAGAMENTO_DINHEIRO',
+                          description: `informou pagamento em Dinheiro (${st.name} • ${st.code}) — aguardando autorização do Admin/Master`
+                        }
+                      );
                       setShowPixModal(false);
+                      notifyInfoToast('Solicitação em Dinheiro enviada para autorização do Admin/Master.');
                     }}
                     className="w-full p-3.5 rounded-2xl bg-slate-950 hover:bg-amber-500/15 border border-slate-800 hover:border-amber-500/50 flex items-center justify-between transition"
                   >
                     <div className="flex items-center gap-3">
                       <div className="w-10 h-10 rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
-                        <CreditCard className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <div className="font-bold text-sm text-white">Cartão (Crédito / Débito)</div>
-                        <div className="text-[11px] text-slate-400">Maquininha da academia</div>
-                      </div>
-                    </div>
-                    <ChevronRight className="w-4 h-4 text-amber-400" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      saveStudent({
-                        ...st,
-                        paymentStatus: 'Aguardando aprovação',
-                        pendingPaymentMethod: 'Dinheiro'
-                      });
-                      setShowPixModal(false);
-                    }}
-                    className="w-full p-3.5 rounded-2xl bg-slate-950 hover:bg-blue-500/15 border border-slate-800 hover:border-blue-500/50 flex items-center justify-between transition"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-blue-500/15 text-blue-400 flex items-center justify-center">
                         <DollarSign className="w-5 h-5" />
                       </div>
                       <div>
                         <div className="font-bold text-sm text-white">Dinheiro</div>
-                        <div className="text-[11px] text-slate-400">Recepção da academia</div>
+                        <div className="text-[11px] text-slate-400">Requer autorização do Administrador ou Master</div>
                       </div>
                     </div>
-                    <ChevronRight className="w-4 h-4 text-blue-400" />
+                    <ChevronRight className="w-4 h-4 text-amber-400" />
                   </button>
                 </div>
               ) : (
@@ -4698,14 +4673,11 @@ export default function App() {
 
                   <button
                     onClick={() => {
-                      copyWithFeedback(pixPayload, 'Código Pix copiado! Pague no seu banco.', setCopiedPix);
-                      if (fin.paymentStatus !== 'Em dia') {
-                        saveStudent({
-                          ...st,
-                          paymentStatus: 'Aguardando aprovação',
-                          pendingPaymentMethod: 'Pix'
-                        });
-                      }
+                      copyWithFeedback(
+                        pixPayload,
+                        'Código Pix copiado! Assim que o banco confirmar o pagamento, a baixa sai automaticamente.',
+                        setCopiedPix
+                      );
                     }}
                     className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
                   >
@@ -4713,24 +4685,9 @@ export default function App() {
                     {copiedPix ? 'Código Pix Copiado!' : 'Copiar Pix Copia e Cola'}
                   </button>
 
-                  <a
-                    href={buildReceiptWhatsAppLink(config.whatsappNumber, st, fin.chargeAmount)}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => {
-                      if (fin.paymentStatus !== 'Em dia') {
-                        saveStudent({
-                          ...st,
-                          paymentStatus: 'Aguardando aprovação',
-                          pendingPaymentMethod: 'Pix'
-                        });
-                      }
-                      setShowPixModal(false);
-                    }}
-                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 transition"
-                  >
-                    Enviar Comprovante no WhatsApp
-                  </a>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    Após pagar no banco, a identificação e a liberação das aulas ocorrem automaticamente pela confirmação bancária (webhook).
+                  </p>
 
                   <button
                     type="button"
@@ -5425,7 +5382,6 @@ export default function App() {
   ).length;
   const familyRequests = students.filter(s => s.familyRequest?.status === 'pending');
 
-  // CÁLCULO DE LUCRO DE ESTOQUE, DESPESAS (ÁGUA, LUZ, OUTRAS) E RESULTADO LÍQUIDO DO MASTER
   const stockProfitTotal = (masterFinance.stockItems || []).reduce((acc, item) => {
     const unitProfit = (Number(item.sellPrice) || 0) - (Number(item.costPrice) || 0);
     return acc + unitProfit * (Number(item.soldQty) || 0);
@@ -5592,7 +5548,6 @@ export default function App() {
           ))}
         </div>
 
-        {/* ABA EXCLUSIVA DO MASTER: CONTROLE DE FINANÇAS, ÁGUA, LUZ E ESTOQUE */}
         {activeTab === 'controle_master' && isMaster && (
           <div className="mt-2 space-y-4">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -5616,7 +5571,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* DESPESAS DE ÁGUA, LUZ E OUTRAS */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
               <h3 className="font-bold text-sm text-amber-400">Contas do Mês (Água, Luz & Despesas)</h3>
               <div className="grid sm:grid-cols-3 gap-3 text-xs">
@@ -5653,7 +5607,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* CONTROLE DE ESTOQUE E LUCRO */}
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-sm text-amber-400 flex items-center gap-1.5">
@@ -6986,7 +6939,7 @@ export default function App() {
             <div className="flex gap-2 overflow-x-auto pb-1">
               {[
                 { id: 'todos', label: 'Todos' },
-                { id: 'aguardando', label: 'Aguardando aprovação' },
+                { id: 'aguardando', label: 'Aguardando autorização' },
                 { id: 'pendente', label: 'Pendentes' },
                 { id: 'em_dia', label: 'Em dia' }
               ].map(f => (
@@ -7088,7 +7041,7 @@ export default function App() {
               {sortedFinancialStudents.map(st => {
                 const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
                 const isWaiting = !fin.isDependent && fin.paymentStatus === 'Aguardando aprovação';
-                const waitMethod = st.pendingPaymentMethod || 'Pix';
+                const waitMethod = st.pendingPaymentMethod || 'Dinheiro';
                 const plan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
 
                 return (
@@ -7128,7 +7081,7 @@ export default function App() {
                           )}
                           {isWaiting && (
                             <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold">
-                              Aguardando aprovação • {waitMethod}
+                              Aguardando autorização • {waitMethod}
                             </span>
                           )}
                           {fin.isBlocked && (
@@ -7227,13 +7180,13 @@ export default function App() {
                                 },
                                 {
                                   type: 'FINANCEIRO',
-                                  description: `aprovou pagamento (${waitMethod}) de ${st.name} (${st.code}) • R$ ${fin.chargeAmount},00${fin.discountApplied > 0 ? ` (abatido R$ ${fin.discountApplied},00 de crédito)` : ''}`
+                                  description: `autorizou baixa (${waitMethod}) de ${st.name} (${st.code}) • R$ ${fin.chargeAmount},00${fin.discountApplied > 0 ? ` (abatido R$ ${fin.discountApplied},00 de crédito)` : ''}`
                                 }
                               );
                             }}
                             className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black"
                           >
-                            Aprovar Pagamento
+                            Autorizar Baixa
                           </button>
                         )}
                         {canEditFee && (
@@ -8809,7 +8762,7 @@ export default function App() {
         return (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
-              <h3 className="font-bold text-base">Confirmar Recebimento</h3>
+              <h3 className="font-bold text-base">Autorizar Baixa Manual</h3>
               <p className="text-xs text-slate-400">
                 Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong>
                 {payState.discountApplied > 0 && (
@@ -8820,7 +8773,7 @@ export default function App() {
                 )}
               </p>
               <div className="space-y-2">
-                {['Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Inter)', 'Dinheiro'].map(method => (
+                {['Dinheiro', 'Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Banco)'].map(method => (
                   <button
                     key={method}
                     onClick={() => {
@@ -8837,7 +8790,7 @@ export default function App() {
                         },
                         {
                           type: 'BAIXA_FINANCEIRA',
-                          description: `deu baixa manual (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00${payState.discountApplied > 0 ? ` (abatido R$ ${payState.discountApplied},00 de crédito)` : ''}`
+                          description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00${payState.discountApplied > 0 ? ` (abatido R$ ${payState.discountApplied},00 de crédito)` : ''}`
                         }
                       );
                       setManualPayStudent(null);
