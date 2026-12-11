@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, FileText, History, ShieldCheck, RefreshCw, Package, Plus
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, FileText, History, ShieldCheck, RefreshCw, Package, Plus, Eye
 } from 'lucide-react';
 
 // =========================================================================
@@ -1357,6 +1357,9 @@ export default function App() {
   const [profTab, setProfTab] = useState('chamada');
   const [promotedPanelMode, setPromotedPanelMode] = useState('student');
   const [adminView, setAdminView] = useState('menu');
+  const [adminGlobalSearch, setAdminGlobalSearch] = useState('');
+  const [adminOnlyPendingFilter, setAdminOnlyPendingFilter] = useState(false);
+  const [createdPreRegShare, setCreatedPreRegShare] = useState(null);
 
   const [newSchedTime, setNewSchedTime] = useState('18:30');
   const [newSchedTitle, setNewSchedTitle] = useState('');
@@ -1547,6 +1550,9 @@ export default function App() {
         setActiveTab('alunos');
       }
       setAdminView('menu');
+      setAdminGlobalSearch('');
+      setAdminOnlyPendingFilter(false);
+      setCreatedPreRegShare(null);
       setSearch('');
       setShowPreRegModal(false);
       setShowPassModal(false);
@@ -1607,6 +1613,9 @@ export default function App() {
     setLoggedProfId(null);
     setSelectedFolder(null);
     setAdminView('menu');
+    setAdminGlobalSearch('');
+    setAdminOnlyPendingFilter(false);
+    setCreatedPreRegShare(null);
     setProfTab('chamada');
     setPromotedPanelMode('student');
     setActivePreRegToken(null);
@@ -2184,6 +2193,9 @@ export default function App() {
     setLoginError('');
     setPromotedPanelMode('student');
     setAdminView('menu');
+    setAdminGlobalSearch('');
+    setAdminOnlyPendingFilter(false);
+    setCreatedPreRegShare(null);
     const user = loginInput.trim();
     const pass = passInput.trim();
 
@@ -2307,11 +2319,12 @@ export default function App() {
     setNewPreName(''); setNewPrePhone(''); setNewPreEmail('');
     setShowPreRegModal(false);
     if (role === 'admin' || role === 'reception_admin' || (role === 'student' && promotedPanelMode === 'admin')) {
-      setAdminView('aguardando');
+      setCreatedPreRegShare(pr);
+      setAdminView('menu');
     } else {
       handleSelectTab('precadastro');
+      notifyInfoToast(`Pré-cadastro criado para ${pr.name}!`);
     }
-    notifyInfoToast(`Pré-cadastro criado para ${pr.name}! Clique em "Enviar WhatsApp" para mandar o link.`);
   };
 
   const handleCepLookup = async (cepVal) => {
@@ -2507,6 +2520,134 @@ export default function App() {
   );
 
   const searchNorm = normalizeSearchText(search);
+  const adminGlobalSearchNorm = normalizeSearchText(adminGlobalSearch);
+
+  const renderAdminStudentCard = (targetStudent, canEditFlag) => {
+    const fin = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
+    const hasPendingIssue =
+      fin.isBlocked ||
+      fin.paymentStatus !== 'Em dia' ||
+      (targetStudent.hasSpecialCondition && !fin.hasMedicalReport) ||
+      !targetStudent.termsAccepted;
+
+    return (
+      <button
+        type="button"
+        key={targetStudent.id}
+        onClick={() => {
+          if (canEditFlag) {
+            setEditingStudent({ ...targetStudent });
+            setConfirmDelete(false);
+          }
+        }}
+        className={`w-full bg-slate-900 hover:bg-slate-800/90 border rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition ${
+          hasPendingIssue ? 'border-amber-500/40' : 'border-slate-800 hover:border-amber-500/50'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          {targetStudent.photo ? (
+            <img src={targetStudent.photo} alt={targetStudent.name} className="w-12 h-12 rounded-full object-cover border border-amber-500/30 shrink-0" />
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400 shrink-0">
+              {targetStudent.name[0]}
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="font-bold text-sm text-white truncate flex items-center gap-1.5">
+              <span className="truncate">{targetStudent.name}</span>
+              {isBirthdayToday(targetStudent.birthDate) && <span>🎂</span>}
+            </div>
+            <div className="text-xs text-slate-400 truncate">
+              {targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) • Venc. dia {targetStudent.dueDay}
+            </div>
+            <div className="flex flex-wrap gap-1 mt-1">
+              {fin.isBlocked && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
+                  Bloqueado / Inativo
+                </span>
+              )}
+              {targetStudent.hasSpecialCondition && !fin.hasMedicalReport && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  fin.medicalReportExpired
+                    ? 'bg-red-500/20 text-red-300 border-red-500/30'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
+                }`}>
+                  {fin.medicalReportExpired ? 'Laudo Vencido' : `Laudo (${fin.medicalReportDaysRemaining}d)`}
+                </span>
+              )}
+              {!targetStudent.termsAccepted && (
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                  Termo Pendente
+                </span>
+              )}
+              {!hasPendingIssue && (
+                <span className="text-[10px] text-amber-300">
+                  Toque para editar ficha
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
+            fin.paymentStatus === 'Em dia'
+              ? 'bg-emerald-500/15 text-emerald-400'
+              : fin.paymentStatus === 'Aguardando aprovação'
+              ? 'bg-blue-500/15 text-blue-300'
+              : 'bg-amber-500/15 text-amber-300'
+          }`}>
+            {fin.paymentStatus === 'Aguardando aprovação' ? 'Em análise' : fin.paymentStatus}
+          </span>
+          <ChevronRight className="w-4 h-4 text-amber-400" />
+        </div>
+      </button>
+    );
+  };
+
+  const renderCreatedPreRegBanner = () => {
+    if (!createdPreRegShare) return null;
+    return (
+      <div className="bg-emerald-950/90 border-2 border-emerald-500 rounded-3xl p-4 space-y-3 shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-emerald-300 font-black text-sm">
+            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span>Pré-cadastro de {createdPreRegShare.name} pronto!</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCreatedPreRegShare(null)}
+            className="p-1 rounded-lg bg-emerald-900/60 text-emerald-200 hover:text-white"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <p className="text-xs text-emerald-100/90">
+          Envie agora o link exclusivo para <strong>{createdPreRegShare.name}</strong> preencher a ficha de matrícula:
+        </p>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <a
+            href={buildPreRegWhatsAppLink(createdPreRegShare)}
+            target="_blank"
+            rel="noreferrer"
+            onClick={() => setCreatedPreRegShare(null)}
+            className="py-3 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs text-center shadow transition"
+          >
+            Enviar Link Agora no WhatsApp
+          </a>
+          <button
+            type="button"
+            onClick={() => copyWithFeedback(buildPreRegLink(createdPreRegShare), 'Link de matrícula copiado!')}
+            className="py-3 px-4 rounded-2xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-200 font-bold text-xs flex items-center justify-center gap-1.5 transition"
+          >
+            <Copy className="w-4 h-4" /> Copiar Link
+          </button>
+        </div>
+      </div>
+    );
+  };
 
   const renderBirthdayBanner = (showUpcoming = false) => {
     if (todayBirthdays.length === 0 && (!showUpcoming || upcomingBirthdays.length === 0)) {
@@ -3670,6 +3811,14 @@ export default function App() {
         baby_kids: { title: 'Baby Kids (4–6)', items: promoBabyList }
       };
       const currentPromoCategory = promoListMap[adminView] || null;
+      const globalMatchingPromoStudents = adminGlobalSearchNorm
+        ? [...students]
+            .sort(compareByGraduationDesc)
+            .filter(item =>
+              normalizeSearchText(item.name).includes(adminGlobalSearchNorm) ||
+              normalizeSearchText(item.code).includes(adminGlobalSearchNorm)
+            )
+        : [];
 
       return (
         <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
@@ -3688,7 +3837,7 @@ export default function App() {
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() => { setAdminView('menu'); setPromotedPanelMode('student'); }}
+                onClick={() => { setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('student'); }}
                 className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2.5 py-1.5 rounded-lg transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Painel do Aluno
@@ -3708,165 +3857,197 @@ export default function App() {
 
             {adminView === 'menu' ? (
               <div className="space-y-3">
-                <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>
-                    Painel Admin de <strong>{st.name}</strong>. Escolha uma opção abaixo:
-                  </span>
+                {renderCreatedPreRegBanner()}
+
+                {/* BUSCA GLOBAL NO TOPO */}
+                <div className="relative">
+                  <Search className="w-4 h-4 text-amber-400 absolute left-3.5 top-3" />
+                  <input
+                    type="text"
+                    placeholder="Busca rápida por nome ou código..."
+                    value={adminGlobalSearch}
+                    onChange={(e) => setAdminGlobalSearch(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-2xl pl-10 pr-9 py-2.5 text-sm outline-none"
+                  />
+                  {adminGlobalSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setAdminGlobalSearch('')}
+                      className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
 
-                {/* 1. PRINCIPAL: NOVO PRÉ-CADASTRO */}
-                <button
-                  type="button"
-                  onClick={() => setShowPreRegModal(true)}
-                  className="w-full p-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-between shadow-lg transition"
-                >
-                  <div className="flex items-center gap-3.5 text-left">
-                    <div className="w-11 h-11 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
-                      <UserPlus className="w-6 h-6" />
+                {adminGlobalSearchNorm ? (
+                  <div className="space-y-2.5">
+                    <div className="text-xs font-bold text-amber-300 px-1">
+                      Resultados da busca ({globalMatchingPromoStudents.length})
                     </div>
-                    <div>
-                      <div className="font-black text-base leading-tight">+ Novo Pré-Cadastro</div>
-                      <div className="text-xs font-semibold opacity-80">Gerar link de matrícula para novo aluno</div>
-                    </div>
-                  </div>
-                  <ChevronRight className="w-5 h-5 shrink-0" />
-                </button>
-
-                {/* 2. AGUARDANDO FINALIZAR FICHA */}
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('aguardando'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-amber-500/40 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                      <Clock className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Aguardando Finalizar Ficha</div>
-                      <div className="text-xs text-slate-400">Enviar link no WhatsApp ou abrir ficha</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-black">
-                      {pendingPreRegs.length}
-                    </span>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
-
-                {/* 3. ALUNOS ADULTOS */}
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('adultos'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                      <Users className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Alunos Adultos (16+)</div>
-                      <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-amber-400 text-xs font-black">
-                      {promoAdultList.length}
-                    </span>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
-
-                {/* 4. KIDS / JUVENIL */}
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('kids'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/40 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-blue-500/15 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
-                      <Users className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Kids / Juvenil (7–15)</div>
-                      <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-blue-400 text-xs font-black">
-                      {promoKidsList.length}
-                    </span>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
-
-                {/* 5. BABY KIDS */}
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('baby_kids'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                      <Users className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Baby Kids (4–6)</div>
-                      <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
-                      {promoBabyList.length}
-                    </span>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
-
-                {/* APOIO: CONFIRMAR PRESENÇAS & FINANCEIRO */}
-                {canPromoConfirmCheckins && (
-                  <button
-                    type="button"
-                    onClick={() => { setAdminView('presencas'); setSearch(''); }}
-                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                        <CheckCircle2 className="w-5 h-5" />
+                    {globalMatchingPromoStudents.length === 0 ? (
+                      <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
+                        Nenhum aluno encontrado com "{adminGlobalSearch}".
                       </div>
-                      <div>
-                        <div className="font-black text-sm text-white">Confirmar Presenças</div>
-                        <div className="text-xs text-slate-400">Presenças marcadas pelos alunos</div>
+                    ) : (
+                      globalMatchingPromoStudents.map(item => renderAdminStudentCard(item, canPromoEditStudents))
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    {/* 1. PRINCIPAL: NOVO PRÉ-CADASTRO */}
+                    <button
+                      type="button"
+                      onClick={() => setShowPreRegModal(true)}
+                      className="w-full p-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-between shadow-lg transition"
+                    >
+                      <div className="flex items-center gap-3.5 text-left">
+                        <div className="w-11 h-11 rounded-xl bg-slate-950/15 flex items-center justify-center shrink-0">
+                          <UserPlus className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="font-black text-base leading-tight">+ Novo Pré-Cadastro</div>
+                          <div className="text-xs font-semibold opacity-80">Gerar link de matrícula para novo aluno</div>
+                        </div>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
-                        {allPendingCheckinStudents.length}
-                      </span>
-                      <ChevronRight className="w-5 h-5 text-slate-500" />
-                    </div>
-                  </button>
-                )}
+                      <ChevronRight className="w-5 h-5 shrink-0" />
+                    </button>
 
-                {canPromoFinance && (
-                  <button
-                    type="button"
-                    onClick={() => { setAdminView('financeiro'); setSearch(''); }}
-                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                        <DollarSign className="w-5 h-5" />
+                    {/* 2. AGUARDANDO FINALIZAR FICHA */}
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('aguardando'); setSearch(''); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-amber-500/40 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                          <Clock className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Aguardando Finalizar Ficha</div>
+                          <div className="text-xs text-slate-400">Enviar link no WhatsApp ou abrir ficha</div>
+                        </div>
                       </div>
-                      <div>
-                        <div className="font-black text-sm text-white">Financeiro & Baixas</div>
-                        <div className="text-xs text-slate-400">Mensalidades e autorizações</div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-black">
+                          {pendingPreRegs.length}
+                        </span>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
                       </div>
-                    </div>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </button>
+                    </button>
+
+                    {/* 3. ALUNOS ADULTOS */}
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('adultos'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Alunos Adultos (16+)</div>
+                          <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-amber-400 text-xs font-black">
+                          {promoAdultList.length}
+                        </span>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </div>
+                    </button>
+
+                    {/* 4. KIDS / JUVENIL */}
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/40 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-blue-500/15 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Kids / Juvenil (7–15)</div>
+                          <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-blue-400 text-xs font-black">
+                          {promoKidsList.length}
+                        </span>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </div>
+                    </button>
+
+                    {/* 5. BABY KIDS */}
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('baby_kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Baby Kids (4–6)</div>
+                          <div className="text-xs text-slate-400">Toque em um aluno para abrir e editar a ficha</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
+                          {promoBabyList.length}
+                        </span>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </div>
+                    </button>
+
+                    {canPromoConfirmCheckins && (
+                      <button
+                        type="button"
+                        onClick={() => { setAdminView('presencas'); setSearch(''); }}
+                        className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
+                      >
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-11 h-11 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                            <CheckCircle2 className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="font-black text-sm text-white">Confirmar Presenças</div>
+                            <div className="text-xs text-slate-400">Presenças marcadas pelos alunos</div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
+                            {allPendingCheckinStudents.length}
+                          </span>
+                          <ChevronRight className="w-5 h-5 text-slate-500" />
+                        </div>
+                      </button>
+                    )}
+
+                    {canPromoFinance && (
+                      <button
+                        type="button"
+                        onClick={() => { setAdminView('financeiro'); setSearch(''); }}
+                        className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
+                      >
+                        <div className="flex items-center gap-3.5">
+                          <div className="w-11 h-11 rounded-xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                            <DollarSign className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <div className="font-black text-sm text-white">Financeiro & Baixas</div>
+                            <div className="text-xs text-slate-400">Mensalidades e autorizações</div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </button>
+                    )}
+                  </>
                 )}
               </div>
             ) : (
@@ -3874,7 +4055,7 @@ export default function App() {
                 <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
                   <button
                     type="button"
-                    onClick={() => { setAdminView('menu'); setSearch(''); }}
+                    onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); }}
                     className="flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:text-amber-300 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800"
                   >
                     <ArrowLeft className="w-4 h-4" /> Voltar ao Menu
@@ -3949,6 +4130,40 @@ export default function App() {
                         onChange={(e) => setSearch(e.target.value)}
                         className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-10 pr-9 py-2.5 text-sm"
                       />
+                      {search && (
+                        <button
+                          type="button"
+                          onClick={() => setSearch('')}
+                          className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAdminOnlyPendingFilter(false)}
+                        className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                          !adminOnlyPendingFilter
+                            ? 'bg-slate-200 text-slate-950 border-slate-200'
+                            : 'bg-slate-900 text-slate-400 border-slate-800'
+                        }`}
+                      >
+                        Todos ({currentPromoCategory.items.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdminOnlyPendingFilter(true)}
+                        className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                          adminOnlyPendingFilter
+                            ? 'bg-red-500 text-white border-red-400'
+                            : 'bg-slate-900 text-slate-400 border-slate-800'
+                        }`}
+                      >
+                        Só Inativos / Pendentes
+                      </button>
                     </div>
 
                     {currentPromoCategory.items
@@ -3956,48 +4171,12 @@ export default function App() {
                         normalizeSearchText(item.name).includes(searchNorm) ||
                         normalizeSearchText(item.code).includes(searchNorm)
                       )
-                      .map(targetStudent => {
-                        const finTarget = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
-                        return (
-                          <button
-                            type="button"
-                            key={targetStudent.id}
-                            onClick={() => {
-                              if (canPromoEditStudents) {
-                                setEditingStudent({ ...targetStudent });
-                                setConfirmDelete(false);
-                              }
-                            }}
-                            className="w-full bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition"
-                          >
-                            <div className="flex items-center gap-3 min-w-0">
-                              {targetStudent.photo ? (
-                                <img src={targetStudent.photo} alt={targetStudent.name} className="w-11 h-11 rounded-full object-cover shrink-0" />
-                              ) : (
-                                <div className="w-11 h-11 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400 shrink-0">
-                                  {targetStudent.name[0]}
-                                </div>
-                              )}
-                              <div className="min-w-0">
-                                <div className="font-bold text-sm text-white truncate">{targetStudent.name}</div>
-                                <div className="text-xs text-slate-400 truncate">
-                                  {targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) • Venc. dia {targetStudent.dueDay}
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
-                                finTarget.paymentStatus === 'Em dia'
-                                  ? 'bg-emerald-500/15 text-emerald-400'
-                                  : 'bg-amber-500/15 text-amber-300'
-                              }`}>
-                                {finTarget.paymentStatus}
-                              </span>
-                              <ChevronRight className="w-4 h-4 text-amber-400" />
-                            </div>
-                          </button>
-                        );
-                      })}
+                      .filter(item => {
+                        if (!adminOnlyPendingFilter) return true;
+                        const fin = getEffectiveFinancialState(item, students, config.dueToleranceDays);
+                        return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (item.hasSpecialCondition && !fin.hasMedicalReport);
+                      })
+                      .map(targetStudent => renderAdminStudentCard(targetStudent, canPromoEditStudents))}
                   </div>
                 )}
 
@@ -4261,30 +4440,57 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => { setEditingStudent(null); setConfirmDelete(false); }}
-                    className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
-                  >
-                    Cancelar
-                  </button>
-                  <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
-                    Salvar Alterações
-                  </button>
+                <div className="pt-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <a
+                      href={buildCredentialsWhatsAppLink(editingStudent.phone, editingStudent.name, editingStudent.code, editingStudent.password)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="py-2.5 px-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs text-center"
+                    >
+                      Enviar Acesso WhatsApp
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const targetId = editingStudent.id;
+                        setEditingStudent(null);
+                        setConfirmDelete(false);
+                        setLoggedStudentId(targetId);
+                        setPromotedPanelMode('student');
+                        setRole('student');
+                      }}
+                      className="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-amber-400" /> Ver App do Aluno
+                    </button>
+                  </div>
+
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setEditingStudent(null); setConfirmDelete(false); }}
+                      className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
+                      Salvar Alterações
+                    </button>
+                  </div>
+                  {canPromoDeleteStudents && editingStudent.id !== st.id && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteStudent(editingStudent.id);
+                        setEditingStudent(null);
+                      }}
+                      className="w-full py-2 rounded-xl bg-red-950/70 text-red-300 text-xs font-bold"
+                    >
+                      Excluir Aluno
+                    </button>
+                  )}
                 </div>
-                {canPromoDeleteStudents && editingStudent.id !== st.id && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deleteStudent(editingStudent.id);
-                      setEditingStudent(null);
-                    }}
-                    className="w-full py-2 rounded-xl bg-red-950/70 text-red-300 text-xs font-bold"
-                  >
-                    Excluir Aluno
-                  </button>
-                )}
               </form>
             </div>
           )}
@@ -4335,7 +4541,7 @@ export default function App() {
             {st.isPromotedAdmin && (
               <button
                 type="button"
-                onClick={() => { setAdminView('menu'); setPromotedPanelMode('admin'); }}
+                onClick={() => { setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('admin'); }}
                 className="flex items-center gap-1 text-xs bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-2.5 py-1.5 rounded-lg transition"
               >
                 <RefreshCw className="w-3.5 h-3.5" /> Painel Admin
@@ -5592,6 +5798,12 @@ export default function App() {
     const activeStudentSection = adminStudentSections[adminView] || null;
     const totalPendingPresenceCount = allPendingCheckinStudents.length + pendingTeacherCheckinProfs.length;
     const financeBadgeCount = awaitingApprovalCount + familyRequests.length;
+    const globalMatchingStudents = adminGlobalSearchNorm
+      ? orderedRegisteredStudents.filter(s =>
+          normalizeSearchText(s.name).includes(adminGlobalSearchNorm) ||
+          normalizeSearchText(s.code).includes(adminGlobalSearchNorm)
+        )
+      : [];
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
@@ -5628,169 +5840,206 @@ export default function App() {
 
           {adminView === 'menu' ? (
             <div className="space-y-3">
-              <div className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-                Menu Principal
+              {renderCreatedPreRegBanner()}
+
+              {/* BUSCA GLOBAL NO TOPO DO MENU */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-amber-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  placeholder="Busca rápida de aluno por nome ou código..."
+                  value={adminGlobalSearch}
+                  onChange={(e) => setAdminGlobalSearch(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 focus:border-amber-500 rounded-2xl pl-10 pr-9 py-2.5 text-sm outline-none"
+                />
+                {adminGlobalSearch && (
+                  <button
+                    type="button"
+                    aria-label="Limpar busca"
+                    onClick={() => setAdminGlobalSearch('')}
+                    className="text-slate-400 hover:text-white absolute right-3 top-2.5 p-0.5"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
 
-              {/* 1. PRINCIPAL: NOVO PRÉ-CADASTRO */}
-              <button
-                type="button"
-                onClick={() => setShowPreRegModal(true)}
-                className="w-full p-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-between shadow-lg transition"
-              >
-                <div className="flex items-center gap-3.5 text-left">
-                  <div className="w-12 h-12 rounded-2xl bg-slate-950/15 flex items-center justify-center shrink-0">
-                    <UserPlus className="w-6 h-6" />
+              {adminGlobalSearchNorm ? (
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold text-amber-300 px-1">
+                    Resultados encontrados ({globalMatchingStudents.length})
                   </div>
-                  <div>
-                    <div className="font-black text-base leading-tight">+ Novo Pré-Cadastro</div>
-                    <div className="text-xs font-semibold opacity-80">Criar cadastro inicial e gerar link para o aluno</div>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 shrink-0" />
-              </button>
-
-              {/* 2. AGUARDANDO FINALIZAR FICHA */}
-              <button
-                type="button"
-                onClick={() => { setAdminView('aguardando'); setSearch(''); }}
-                className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-amber-500/40 flex items-center justify-between text-left transition"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                    <Clock className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="font-black text-sm text-white">Aguardando Finalizar Ficha</div>
-                    <div className="text-xs text-slate-400">Enviar link no WhatsApp ou abrir ficha do aluno</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-black">
-                    {pendingPreRegs.length}
-                  </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500" />
-                </div>
-              </button>
-
-              {/* 3. ALUNOS ADULTOS */}
-              <button
-                type="button"
-                onClick={() => { setAdminView('adultos'); setSearch(''); }}
-                className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left transition"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                    <Users className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="font-black text-sm text-white">Alunos Adultos (16+)</div>
-                    <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-amber-400 text-xs font-black">
-                    {adultStudents.length}
-                  </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500" />
-                </div>
-              </button>
-
-              {/* 4. KIDS / JUVENIL */}
-              <button
-                type="button"
-                onClick={() => { setAdminView('kids'); setSearch(''); }}
-                className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/40 flex items-center justify-between text-left transition"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-blue-500/15 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
-                    <Users className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="font-black text-sm text-white">Kids / Juvenil (7–15)</div>
-                    <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-blue-400 text-xs font-black">
-                    {kidsStudents.length}
-                  </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500" />
-                </div>
-              </button>
-
-              {/* 5. BABY KIDS */}
-              <button
-                type="button"
-                onClick={() => { setAdminView('baby_kids'); setSearch(''); }}
-                className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-between text-left transition"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                    <Users className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <div className="font-black text-sm text-white">Baby Kids (4–6)</div>
-                    <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
-                    {babyKidsStudents.length}
-                  </span>
-                  <ChevronRight className="w-5 h-5 text-slate-500" />
-                </div>
-              </button>
-
-              {/* OPÇÕES OPERACIONAIS DE APOIO */}
-              {canConfirmCheckins && (
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('presencas'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                      <Calendar className="w-6 h-6" />
+                  {globalMatchingStudents.length === 0 ? (
+                    <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
+                      Nenhum aluno encontrado com "{adminGlobalSearch}".
                     </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Confirmar Presenças</div>
-                      <div className="text-xs text-slate-400">Presenças marcadas pelos alunos e professores</div>
+                  ) : (
+                    globalMatchingStudents.map(st => renderAdminStudentCard(st, canEditStudentFicha))
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* 1. PRINCIPAL: NOVO PRÉ-CADASTRO */}
+                  <button
+                    type="button"
+                    onClick={() => setShowPreRegModal(true)}
+                    className="w-full p-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 flex items-center justify-between shadow-lg transition"
+                  >
+                    <div className="flex items-center gap-3.5 text-left">
+                      <div className="w-12 h-12 rounded-2xl bg-slate-950/15 flex items-center justify-center shrink-0">
+                        <UserPlus className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="font-black text-base leading-tight">+ Novo Pré-Cadastro</div>
+                        <div className="text-xs font-semibold opacity-80">Criar cadastro inicial e gerar link para o aluno</div>
+                      </div>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
-                      {totalPendingPresenceCount}
-                    </span>
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
-              )}
+                    <ChevronRight className="w-5 h-5 shrink-0" />
+                  </button>
 
-              {canManageFinanceActions && (
-                <button
-                  type="button"
-                  onClick={() => { setAdminView('financeiro'); setSearch(''); }}
-                  className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
-                      <DollarSign className="w-6 h-6" />
+                  {/* 2. AGUARDANDO FINALIZAR FICHA */}
+                  <button
+                    type="button"
+                    onClick={() => { setAdminView('aguardando'); setSearch(''); }}
+                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-amber-500/40 flex items-center justify-between text-left transition"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                        <Clock className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="font-black text-sm text-white">Aguardando Finalizar Ficha</div>
+                        <div className="text-xs text-slate-400">Enviar link no WhatsApp ou abrir ficha do aluno</div>
+                      </div>
                     </div>
-                    <div>
-                      <div className="font-black text-sm text-white">Financeiro & Baixas</div>
-                      <div className="text-xs text-slate-400">Mensalidades, autorizações e lembretes</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {financeBadgeCount > 0 && (
-                      <span className="px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-black">
-                        {financeBadgeCount}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300 text-xs font-black">
+                        {pendingPreRegs.length}
                       </span>
-                    )}
-                    <ChevronRight className="w-5 h-5 text-slate-500" />
-                  </div>
-                </button>
+                      <ChevronRight className="w-5 h-5 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {/* 3. ALUNOS ADULTOS */}
+                  <button
+                    type="button"
+                    onClick={() => { setAdminView('adultos'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left transition"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                        <Users className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="font-black text-sm text-white">Alunos Adultos (16+)</div>
+                        <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-amber-400 text-xs font-black">
+                        {adultStudents.length}
+                      </span>
+                      <ChevronRight className="w-5 h-5 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {/* 4. KIDS / JUVENIL */}
+                  <button
+                    type="button"
+                    onClick={() => { setAdminView('kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-blue-500/40 flex items-center justify-between text-left transition"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-blue-500/15 text-blue-400 border border-blue-500/30 flex items-center justify-center shrink-0">
+                        <Users className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="font-black text-sm text-white">Kids / Juvenil (7–15)</div>
+                        <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-blue-400 text-xs font-black">
+                        {kidsStudents.length}
+                      </span>
+                      <ChevronRight className="w-5 h-5 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {/* 5. BABY KIDS */}
+                  <button
+                    type="button"
+                    onClick={() => { setAdminView('baby_kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
+                    className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-emerald-500/40 flex items-center justify-between text-left transition"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                        <Users className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <div className="font-black text-sm text-white">Baby Kids (4–6)</div>
+                        <div className="text-xs text-slate-400">Toque em um aluno para abrir e alterar a ficha</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
+                        {babyKidsStudents.length}
+                      </span>
+                      <ChevronRight className="w-5 h-5 text-slate-500" />
+                    </div>
+                  </button>
+
+                  {/* OPÇÕES OPERACIONAIS DE APOIO */}
+                  {canConfirmCheckins && (
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('presencas'); setSearch(''); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                          <Calendar className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Confirmar Presenças</div>
+                          <div className="text-xs text-slate-400">Presenças marcadas pelos alunos e professores</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="px-2.5 py-1 rounded-full bg-slate-950 border border-slate-800 text-emerald-400 text-xs font-black">
+                          {totalPendingPresenceCount}
+                        </span>
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </div>
+                    </button>
+                  )}
+
+                  {canManageFinanceActions && (
+                    <button
+                      type="button"
+                      onClick={() => { setAdminView('financeiro'); setSearch(''); }}
+                      className="w-full p-4 rounded-2xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 flex items-center justify-between text-left transition"
+                    >
+                      <div className="flex items-center gap-3.5">
+                        <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-400 border border-amber-500/30 flex items-center justify-center shrink-0">
+                          <DollarSign className="w-6 h-6" />
+                        </div>
+                        <div>
+                          <div className="font-black text-sm text-white">Financeiro & Baixas</div>
+                          <div className="text-xs text-slate-400">Mensalidades, autorizações e lembretes</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {financeBadgeCount > 0 && (
+                          <span className="px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-300 text-xs font-black">
+                            {financeBadgeCount}
+                          </span>
+                        )}
+                        <ChevronRight className="w-5 h-5 text-slate-500" />
+                      </div>
+                    </button>
+                  )}
+                </>
               )}
             </div>
           ) : (
@@ -5798,7 +6047,7 @@ export default function App() {
               <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
                 <button
                   type="button"
-                  onClick={() => { setAdminView('menu'); setSearch(''); }}
+                  onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); }}
                   className="flex items-center gap-1.5 text-xs font-bold text-amber-400 hover:text-amber-300 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800"
                 >
                   <ArrowLeft className="w-4 h-4" /> Voltar ao Menu
@@ -5909,58 +6158,43 @@ export default function App() {
                     )}
                   </div>
 
+                  {/* FILTRO RÁPIDO: TODOS vs SÓ INATIVOS / PENDENTES */}
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAdminOnlyPendingFilter(false)}
+                      className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                        !adminOnlyPendingFilter
+                          ? 'bg-slate-200 text-slate-950 border-slate-200'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      Todos ({activeStudentSection.items.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdminOnlyPendingFilter(true)}
+                      className={`flex-1 py-2 rounded-xl text-xs font-bold border transition ${
+                        adminOnlyPendingFilter
+                          ? 'bg-red-500 text-white border-red-400'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white'
+                      }`}
+                    >
+                      Só Inativos / Pendentes
+                    </button>
+                  </div>
+
                   {activeStudentSection.items
                     .filter(s =>
                       normalizeSearchText(s.name).includes(searchNorm) ||
                       normalizeSearchText(s.code).includes(searchNorm)
                     )
-                    .map(st => {
-                      const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
-                      return (
-                        <button
-                          type="button"
-                          key={st.id}
-                          onClick={() => {
-                            setEditingStudent({ ...st });
-                            setConfirmDelete(false);
-                          }}
-                          className="w-full bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-amber-500/50 rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition"
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            {st.photo ? (
-                              <img src={st.photo} alt={st.name} className="w-12 h-12 rounded-full object-cover border border-amber-500/30 shrink-0" />
-                            ) : (
-                              <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-bold text-amber-400 shrink-0">
-                                {st.name[0]}
-                              </div>
-                            )}
-                            <div className="min-w-0">
-                              <div className="font-bold text-sm text-white truncate flex items-center gap-1.5">
-                                <span className="truncate">{st.name}</span>
-                                {isBirthdayToday(st.birthDate) && <span>🎂</span>}
-                              </div>
-                              <div className="text-xs text-slate-400 truncate">
-                                {st.code} • Faixa {st.beltId} ({st.degrees}º) • Venc. dia {st.dueDay}
-                              </div>
-                              <div className="text-[11px] text-amber-300 mt-0.5">
-                                Toque para abrir e editar ficha
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
-                              fin.paymentStatus === 'Em dia'
-                                ? 'bg-emerald-500/15 text-emerald-400'
-                                : 'bg-amber-500/15 text-amber-300'
-                            }`}>
-                              {fin.paymentStatus}
-                            </span>
-                            <ChevronRight className="w-4 h-4 text-amber-400" />
-                          </div>
-                        </button>
-                      );
-                    })}
+                    .filter(s => {
+                      if (!adminOnlyPendingFilter) return true;
+                      const fin = getEffectiveFinancialState(s, students, config.dueToleranceDays);
+                      return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (s.hasSpecialCondition && !fin.hasMedicalReport) || !s.termsAccepted;
+                    })
+                    .map(st => renderAdminStudentCard(st, canEditStudentFicha))}
 
                   {activeStudentSection.items.length === 0 && (
                     <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
@@ -6463,14 +6697,30 @@ export default function App() {
               </div>
 
               <div className="pt-2 space-y-2">
-                <a
-                  href={buildCredentialsWhatsAppLink(editingStudent.phone, editingStudent.name, editingStudent.code, editingStudent.password)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="w-full py-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs block text-center"
-                >
-                  Enviar Login e Senha no WhatsApp
-                </a>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href={buildCredentialsWhatsAppLink(editingStudent.phone, editingStudent.name, editingStudent.code, editingStudent.password)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="py-2.5 px-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs text-center"
+                  >
+                    Enviar Login e Senha
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = editingStudent.id;
+                      setEditingStudent(null);
+                      setConfirmDelete(false);
+                      setLoggedStudentId(targetId);
+                      setPromotedPanelMode('student');
+                      setRole('student');
+                    }}
+                    className="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1"
+                  >
+                    <Eye className="w-3.5 h-3.5 text-amber-400" /> Ver App do Aluno
+                  </button>
+                </div>
 
                 <button
                   type="submit"
