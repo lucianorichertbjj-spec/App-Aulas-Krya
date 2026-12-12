@@ -104,7 +104,8 @@ function normalizeMasterFinance(raw) {
 function getNormalizedAdminPermissions(member) {
   return {
     ...DEFAULT_ADMIN_PERMISSIONS,
-    ...(member?.adminPermissions && typeof member.adminPermissions === 'object' ? member.adminPermissions : {})
+    ...(member?.adminPermissions && typeof member.adminPermissions === 'object' ? member.adminPermissions : {}),
+    editStudents: true
   };
 }
 
@@ -2563,7 +2564,12 @@ export default function App() {
   const adminGlobalSearchNorm = normalizeSearchText(adminGlobalSearch);
   const teamSearchNorm = normalizeSearchText(teamSearch);
 
-  const renderAdminStudentCard = (targetStudent, canEditFlag) => {
+  const openAdminStudentFicha = (targetStudent) => {
+    setEditingStudent({ ...targetStudent });
+    setConfirmDelete(false);
+  };
+
+  const renderAdminStudentCard = (targetStudent) => {
     const fin = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
     const hasPendingIssue =
       fin.isBlocked ||
@@ -2572,20 +2578,17 @@ export default function App() {
       !targetStudent.termsAccepted;
 
     return (
-      <button
-        type="button"
+      <div
         key={targetStudent.id}
-        onClick={() => {
-          if (canEditFlag) {
-            setEditingStudent({ ...targetStudent });
-            setConfirmDelete(false);
-          }
-        }}
-        className={`w-full bg-slate-900 hover:bg-slate-800/90 border rounded-2xl p-3.5 flex items-center justify-between gap-3 text-left transition ${
+        onClick={() => openAdminStudentFicha(targetStudent)}
+        className={`w-full bg-slate-900 hover:bg-slate-800/90 border rounded-2xl p-3.5 flex items-center justify-between gap-2.5 text-left transition cursor-pointer ${
           hasPendingIssue ? 'border-amber-500/40' : 'border-slate-800 hover:border-amber-500/50'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div
+          onClick={() => openAdminStudentFicha(targetStudent)}
+          className="flex items-center gap-3 min-w-0 flex-1"
+        >
           {targetStudent.photo ? (
             <img src={targetStudent.photo} alt={targetStudent.name} className="w-12 h-12 rounded-full object-cover border border-amber-500/30 shrink-0" />
           ) : (
@@ -2593,9 +2596,9 @@ export default function App() {
               {targetStudent.name[0]}
             </div>
           )}
-          <div className="min-w-0">
-            <div className="font-bold text-sm text-white truncate flex items-center gap-1.5">
-              <span className="truncate">{targetStudent.name}</span>
+          <div className="min-w-0 flex-1">
+            <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 hover:text-amber-300 transition">
+              <span className="truncate underline decoration-amber-500/40 underline-offset-2">{targetStudent.name}</span>
               {isBirthdayToday(targetStudent.birthDate) && <span>🎂</span>}
             </div>
             <div className="text-xs text-slate-400 truncate">
@@ -2623,14 +2626,14 @@ export default function App() {
               )}
               {!hasPendingIssue && (
                 <span className="text-[10px] text-amber-300">
-                  Toque para editar ficha
+                  Toque no nome ou na engrenagem para abrir ficha
                 </span>
               )}
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
             fin.paymentStatus === 'Em dia'
               ? 'bg-emerald-500/15 text-emerald-400'
@@ -2640,9 +2643,19 @@ export default function App() {
           }`}>
             {fin.paymentStatus === 'Aguardando aprovação' ? 'Em análise' : fin.paymentStatus}
           </span>
-          <ChevronRight className="w-4 h-4 text-amber-400" />
+          <button
+            type="button"
+            title="Abrir ficha cadastral do aluno"
+            onClick={(e) => {
+              e.stopPropagation();
+              openAdminStudentFicha(targetStudent);
+            }}
+            className="p-2.5 rounded-xl bg-slate-800 hover:bg-amber-500 text-amber-400 hover:text-slate-950 border border-slate-700 transition"
+          >
+            <Settings className="w-4 h-4" />
+          </button>
         </div>
-      </button>
+      </div>
     );
   };
 
@@ -3834,7 +3847,6 @@ export default function App() {
 
     if (st.isPromotedAdmin && promotedPanelMode === 'admin') {
       const promoPerms = getNormalizedAdminPermissions(st);
-      const canPromoEditStudents = Boolean(promoPerms.editStudents);
       const canPromoDeleteStudents = Boolean(promoPerms.deleteStudents);
       const canPromoGraduate = Boolean(promoPerms.graduateStudents);
       const canPromoConfirmCheckins = Boolean(promoPerms.confirmCheckins);
@@ -3931,7 +3943,7 @@ export default function App() {
                         Nenhum aluno encontrado com "{adminGlobalSearch}".
                       </div>
                     ) : (
-                      globalMatchingPromoStudents.map(item => renderAdminStudentCard(item, canPromoEditStudents))
+                      globalMatchingPromoStudents.map(item => renderAdminStudentCard(item))
                     )}
                   </div>
                 ) : (
@@ -4212,7 +4224,7 @@ export default function App() {
                         const fin = getEffectiveFinancialState(item, students, config.dueToleranceDays);
                         return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (item.hasSpecialCondition && !fin.hasMedicalReport);
                       })
-                      .map(targetStudent => renderAdminStudentCard(targetStudent, canPromoEditStudents))}
+                      .map(targetStudent => renderAdminStudentCard(targetStudent))}
                   </div>
                 )}
 
@@ -4346,7 +4358,7 @@ export default function App() {
             </div>
           )}
 
-          {editingStudent && canPromoEditStudents && (
+          {editingStudent && (
             <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
               <form
                 onSubmit={async (e) => {
@@ -5978,7 +5990,6 @@ export default function App() {
   const currentAdminPerms = isStandardAdmin ? getNormalizedAdminPermissions(currentProfessor) : null;
 
   const canManageAll = isMaster || isReceptionAdmin;
-  const canEditStudentFicha = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.editStudents);
   const canDeleteStudentItem = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.deleteStudents);
   const canGraduateStudentItem = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.graduateStudents);
   const canConfirmCheckins = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.confirmCheckins);
@@ -6120,7 +6131,7 @@ export default function App() {
                       Nenhum aluno encontrado com "{adminGlobalSearch}".
                     </div>
                   ) : (
-                    globalMatchingStudents.map(st => renderAdminStudentCard(st, canEditStudentFicha))
+                    globalMatchingStudents.map(st => renderAdminStudentCard(st))
                   )}
                 </div>
               ) : (
@@ -6433,7 +6444,7 @@ export default function App() {
                       const fin = getEffectiveFinancialState(s, students, config.dueToleranceDays);
                       return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (s.hasSpecialCondition && !fin.hasMedicalReport) || !s.termsAccepted;
                     })
-                    .map(st => renderAdminStudentCard(st, canEditStudentFicha))}
+                    .map(st => renderAdminStudentCard(st))}
 
                   {activeStudentSection.items.length === 0 && (
                     <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
@@ -6687,7 +6698,7 @@ export default function App() {
           </div>
         )}
 
-        {editingStudent && canEditStudentFicha && (
+        {editingStudent && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
             <form
               onSubmit={async (e) => {
