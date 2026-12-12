@@ -2530,10 +2530,40 @@ export default function App() {
     [allPendingCheckinStudents, activeStaffSchedule]
   );
 
+  const teamMembers = useMemo(() => {
+    const activeStudents = [...students]
+      .filter(s => s.status !== 'Inativo')
+      .sort(compareByGraduationDesc);
+
+    if (teamCategoryFilter === 'professores') {
+      return onlyProfessors.map(p => ({ kind: 'prof', data: p }));
+    }
+    if (teamCategoryFilter === 'adultos') {
+      return activeStudents
+        .filter(s => s.category === 'Adultos (16+)')
+        .map(s => ({ kind: 'student', data: s }));
+    }
+    if (teamCategoryFilter === 'kids') {
+      return activeStudents
+        .filter(s => isKidsOrJuvenilCategory(s.category))
+        .map(s => ({ kind: 'student', data: s }));
+    }
+    if (teamCategoryFilter === 'baby_kids') {
+      return activeStudents
+        .filter(s => s.category === 'Baby Kids (4-6)')
+        .map(s => ({ kind: 'student', data: s }));
+    }
+    return [
+      ...onlyProfessors.map(p => ({ kind: 'prof', data: p })),
+      ...activeStudents.map(s => ({ kind: 'student', data: s }))
+    ];
+  }, [students, onlyProfessors, teamCategoryFilter]);
+
   const searchNorm = normalizeSearchText(search);
   const adminGlobalSearchNorm = normalizeSearchText(adminGlobalSearch);
+  const teamSearchNorm = normalizeSearchText(teamSearch);
 
-  const renderAdminStudentCard = (targetStudent, canEditFlag = true) => {
+  const renderAdminStudentCard = (targetStudent, canEditFlag) => {
     const fin = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
     const hasPendingIssue =
       fin.isBlocked ||
@@ -3804,6 +3834,7 @@ export default function App() {
 
     if (st.isPromotedAdmin && promotedPanelMode === 'admin') {
       const promoPerms = getNormalizedAdminPermissions(st);
+      const canPromoEditStudents = Boolean(promoPerms.editStudents);
       const canPromoDeleteStudents = Boolean(promoPerms.deleteStudents);
       const canPromoGraduate = Boolean(promoPerms.graduateStudents);
       const canPromoConfirmCheckins = Boolean(promoPerms.confirmCheckins);
@@ -3900,7 +3931,7 @@ export default function App() {
                         Nenhum aluno encontrado com "{adminGlobalSearch}".
                       </div>
                     ) : (
-                      globalMatchingPromoStudents.map(item => renderAdminStudentCard(item, true))
+                      globalMatchingPromoStudents.map(item => renderAdminStudentCard(item, canPromoEditStudents))
                     )}
                   </div>
                 ) : (
@@ -4181,7 +4212,7 @@ export default function App() {
                         const fin = getEffectiveFinancialState(item, students, config.dueToleranceDays);
                         return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (item.hasSpecialCondition && !fin.hasMedicalReport);
                       })
-                      .map(targetStudent => renderAdminStudentCard(targetStudent, true))}
+                      .map(targetStudent => renderAdminStudentCard(targetStudent, canPromoEditStudents))}
                   </div>
                 )}
 
@@ -4315,7 +4346,7 @@ export default function App() {
             </div>
           )}
 
-          {editingStudent && (
+          {editingStudent && canPromoEditStudents && (
             <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
               <form
                 onSubmit={async (e) => {
@@ -4531,36 +4562,6 @@ export default function App() {
       txid: st.code
     });
 
-    const teamSearchNorm = normalizeSearchText(teamSearch);
-    const teamMembers = useMemo(() => {
-      const activeStudents = [...students]
-        .filter(s => s.status !== 'Inativo')
-        .sort(compareByGraduationDesc);
-
-      if (teamCategoryFilter === 'professores') {
-        return onlyProfessors.map(p => ({ kind: 'prof', data: p }));
-      }
-      if (teamCategoryFilter === 'adultos') {
-        return activeStudents
-          .filter(s => s.category === 'Adultos (16+)')
-          .map(s => ({ kind: 'student', data: s }));
-      }
-      if (teamCategoryFilter === 'kids') {
-        return activeStudents
-          .filter(s => isKidsOrJuvenilCategory(s.category))
-          .map(s => ({ kind: 'student', data: s }));
-      }
-      if (teamCategoryFilter === 'baby_kids') {
-        return activeStudents
-          .filter(s => s.category === 'Baby Kids (4-6)')
-          .map(s => ({ kind: 'student', data: s }));
-      }
-      return [
-        ...onlyProfessors.map(p => ({ kind: 'prof', data: p })),
-        ...activeStudents.map(s => ({ kind: 'student', data: s }))
-      ];
-    }, [students, onlyProfessors, teamCategoryFilter]);
-
     const filteredTeamMembers = teamMembers.filter(entry =>
       normalizeSearchText(entry.data.name).includes(teamSearchNorm)
     );
@@ -4605,7 +4606,6 @@ export default function App() {
         <div className="max-w-md mx-auto p-4 space-y-4">
           {renderFeedbackBanners()}
 
-          {/* ABAS DO PAINEL DO ALUNO: MEU PERFIL | EQUIPE / COLEGAS */}
           <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
             <button
               type="button"
@@ -5978,6 +5978,7 @@ export default function App() {
   const currentAdminPerms = isStandardAdmin ? getNormalizedAdminPermissions(currentProfessor) : null;
 
   const canManageAll = isMaster || isReceptionAdmin;
+  const canEditStudentFicha = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.editStudents);
   const canDeleteStudentItem = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.deleteStudents);
   const canGraduateStudentItem = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.graduateStudents);
   const canConfirmCheckins = isMaster || isReceptionAdmin || Boolean(currentAdminPerms?.confirmCheckins);
@@ -6088,7 +6089,6 @@ export default function App() {
             <div className="space-y-3">
               {renderCreatedPreRegBanner()}
 
-              {/* BUSCA GLOBAL NO TOPO DO MENU */}
               <div className="relative">
                 <Search className="w-4 h-4 text-amber-400 absolute left-3.5 top-3" />
                 <input
@@ -6120,12 +6120,11 @@ export default function App() {
                       Nenhum aluno encontrado com "{adminGlobalSearch}".
                     </div>
                   ) : (
-                    globalMatchingStudents.map(st => renderAdminStudentCard(st, true))
+                    globalMatchingStudents.map(st => renderAdminStudentCard(st, canEditStudentFicha))
                   )}
                 </div>
               ) : (
                 <>
-                  {/* 1. PRINCIPAL: NOVO PRÉ-CADASTRO */}
                   <button
                     type="button"
                     onClick={() => setShowPreRegModal(true)}
@@ -6143,7 +6142,6 @@ export default function App() {
                     <ChevronRight className="w-5 h-5 shrink-0" />
                   </button>
 
-                  {/* 2. AGUARDANDO FINALIZAR FICHA */}
                   <button
                     type="button"
                     onClick={() => { setAdminView('aguardando'); setSearch(''); }}
@@ -6166,7 +6164,6 @@ export default function App() {
                     </div>
                   </button>
 
-                  {/* 3. ALUNOS ADULTOS */}
                   <button
                     type="button"
                     onClick={() => { setAdminView('adultos'); setSearch(''); setAdminOnlyPendingFilter(false); }}
@@ -6189,7 +6186,6 @@ export default function App() {
                     </div>
                   </button>
 
-                  {/* 4. KIDS / JUVENIL */}
                   <button
                     type="button"
                     onClick={() => { setAdminView('kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
@@ -6212,7 +6208,6 @@ export default function App() {
                     </div>
                   </button>
 
-                  {/* 5. BABY KIDS */}
                   <button
                     type="button"
                     onClick={() => { setAdminView('baby_kids'); setSearch(''); setAdminOnlyPendingFilter(false); }}
@@ -6235,7 +6230,6 @@ export default function App() {
                     </div>
                   </button>
 
-                  {/* OPÇÕES OPERACIONAIS DE APOIO */}
                   {canConfirmCheckins && (
                     <button
                       type="button"
@@ -6439,7 +6433,7 @@ export default function App() {
                       const fin = getEffectiveFinancialState(s, students, config.dueToleranceDays);
                       return fin.isBlocked || fin.paymentStatus !== 'Em dia' || (s.hasSpecialCondition && !fin.hasMedicalReport) || !s.termsAccepted;
                     })
-                    .map(st => renderAdminStudentCard(st, true))}
+                    .map(st => renderAdminStudentCard(st, canEditStudentFicha))}
 
                   {activeStudentSection.items.length === 0 && (
                     <div className="text-center py-8 text-xs text-slate-400 bg-slate-900/50 border border-slate-800 rounded-2xl">
@@ -6693,7 +6687,7 @@ export default function App() {
           </div>
         )}
 
-        {editingStudent && (
+        {editingStudent && canEditStudentFicha && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
             <form
               onSubmit={async (e) => {
@@ -9028,4 +9022,1103 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setCreditModalStudent(null)}
-                className="p-1.5 rounded-lg bg-slate-800 text-
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Aluno: <strong>{creditModalStudent.name}</strong> • Mensalidade: <strong>R$ {Number(creditModalStudent.fee || 0)},00</strong> • Vencimento escolhido: <strong>Dia {creditModalStudent.dueDay || 5}</strong>
+            </p>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-slate-400 block mb-1">Data em que Pagou</label>
+                <input
+                  type="date"
+                  value={creditPaidDate}
+                  onChange={(e) => setCreditPaidDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Quanto o Aluno Pagou na Data (R$)</label>
+                <input
+                  type="number"
+                  min={0}
+                  placeholder={`Ex.: ${Number(creditModalStudent.fee || 0)}`}
+                  value={creditPaidAmount}
+                  onChange={(e) => setCreditPaidAmount(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              {creditCalcPreview?.valid && (
+                <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
+                  <div className="text-slate-300">
+                    Próx. vencimento: <strong className="text-amber-300">{creditCalcPreview.nextDueDateStr}</strong> ({creditCalcPreview.days} dias)
+                  </div>
+                  <div className="text-slate-300">
+                    Proporcional até o vencimento: <strong className="text-white">R$ {creditCalcPreview.proportionalAmount},00</strong>
+                  </div>
+                  <div className="text-emerald-400 font-bold">
+                    Excedente calculado (pago R$ {creditCalcPreview.paidAmount},00): R$ {creditCalcPreview.creditAmount},00
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const currentSaldo = Math.max(0, Number(creditBalanceInput) || 0);
+                      setCreditBalanceInput(String(currentSaldo + creditCalcPreview.creditAmount));
+                    }}
+                    className="w-full mt-1 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-[11px]"
+                  >
+                    Somar Excedente (+R$ {creditCalcPreview.creditAmount}) ao Crédito
+                  </button>
+                </div>
+              )}
+
+              <div>
+                <label className="text-slate-400 block mb-1">Crédito Total p/ Abater Próxima Mensalidade (R$)</label>
+                <input
+                  type="number"
+                  min={0}
+                  required
+                  value={creditBalanceInput}
+                  onChange={(e) => setCreditBalanceInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-bold text-emerald-400"
+                />
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setCreditModalStudent(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+              >
+                Salvar Data & Crédito
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {feeEditStudent && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const nextFee = Math.max(0, Number(feeEditValue) || 0);
+              const oldFee = Number(feeEditStudent.fee || 0);
+              await saveStudent(
+                { ...feeEditStudent, fee: nextFee },
+                {
+                  type: 'VALOR_MENSALIDADE',
+                  description: `alterou a mensalidade de ${feeEditStudent.name} (${feeEditStudent.code}) de R$ ${oldFee},00 para R$ ${nextFee},00`
+                }
+              );
+              setFeeEditStudent(null);
+              setFeeEditValue('');
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+          >
+            <h3 className="font-bold text-base text-amber-400">Alterar Valor da Mensalidade</h3>
+            <p className="text-xs text-slate-400">
+              Aluno: <strong>{feeEditStudent.name}</strong> • Atual: <strong>R$ {Number(feeEditStudent.fee || 0)},00</strong>
+            </p>
+            <div>
+              <label className="text-xs text-slate-400 block mb-1">Novo Valor (R$)</label>
+              <input
+                type="number"
+                min={0}
+                required
+                value={feeEditValue}
+                onChange={(e) => setFeeEditValue(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm font-bold text-white"
+              />
+            </div>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => { setFeeEditStudent(null); setFeeEditValue(''); }}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold"
+              >
+                Salvar Valor
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingSchedule && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!editingSchedule.time.trim() || !editingSchedule.title.trim()) return;
+              const updated = schedules.map(sc =>
+                sc.id === editingSchedule.id
+                  ? {
+                      ...editingSchedule,
+                      time: editingSchedule.time.trim(),
+                      title: editingSchedule.title.trim(),
+                      days: editingSchedule.days.trim() || 'Seg a Sex'
+                    }
+                  : sc
+              );
+              await saveSchedules(
+                updated,
+                `alterou o horário para ${editingSchedule.time.trim()} — ${editingSchedule.title.trim()} (${editingSchedule.tatame})`
+              );
+              setEditingSchedule(null);
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
+                <Settings className="w-4 h-4" /> Editar Horário
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingSchedule(null)}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Horário</label>
+                  <input
+                    type="time"
+                    required
+                    value={editingSchedule.time}
+                    onChange={(e) => setEditingSchedule({ ...editingSchedule, time: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-slate-400 block mb-1">Turma</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingSchedule.title}
+                    onChange={(e) => setEditingSchedule({ ...editingSchedule, title: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Tatame</label>
+                  <select
+                    value={editingSchedule.tatame}
+                    onChange={(e) => setEditingSchedule({ ...editingSchedule, tatame: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="Tatame 1">Tatame 1</option>
+                    <option value="Tatame 2">Tatame 2</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Dias</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingSchedule.days}
+                    onChange={(e) => setEditingSchedule({ ...editingSchedule, days: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingSchedule(null)}
+                className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+              >
+                Salvar Horário
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingPreReg && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              await savePreReg({
+                token: editingPreReg.token,
+                name: editingPreReg.name,
+                phone: editingPreReg.phone,
+                email: editingPreReg.email,
+                createdAt: editingPreReg.createdAt,
+                used: editingPreReg.used,
+                generatedCode: editingPreReg.generatedCode
+              });
+              await recordAuditLog('PRE_CADASTRO', `${actorName} editou o pré-cadastro de ${editingPreReg.name} (${editingPreReg.token})`);
+              setEditingPreReg(null);
+              setConfirmDelete(false);
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
+                <Settings className="w-4 h-4" /> Ficha de Pré-Cadastro
+              </h3>
+              <button
+                type="button"
+                onClick={() => { setEditingPreReg(null); setConfirmDelete(false); }}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="text-[11px] text-slate-400 font-mono">
+                Token: {editingPreReg.token} • Status: {isPreRegUsed(editingPreReg.used) ? 'Concluído' : 'Aguardando'}
+              </div>
+              <div>
+                <label className="text-slate-400 block mb-1">Nome do Aluno</label>
+                <input
+                  type="text"
+                  required
+                  value={editingPreReg.name || ''}
+                  onChange={(e) => setEditingPreReg({ ...editingPreReg, name: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-slate-400 block mb-1">WhatsApp</label>
+                <input
+                  type="text"
+                  value={editingPreReg.phone || ''}
+                  onChange={(e) => setEditingPreReg({ ...editingPreReg, phone: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="text-slate-400 block mb-1">E-mail</label>
+                <input
+                  type="email"
+                  value={editingPreReg.email || ''}
+                  onChange={(e) => setEditingPreReg({ ...editingPreReg, email: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 space-y-2">
+              <button
+                type="button"
+                onClick={() => activateStudentFromPreReg(editingPreReg)}
+                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition"
+              >
+                Gerar / Ativar Ficha do Aluno Agora
+              </button>
+
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+              >
+                Salvar Dados do Pré-Cadastro
+              </button>
+
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Excluir Pré-Cadastro
+                </button>
+              ) : (
+                <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 space-y-2 text-center">
+                  <p className="text-xs text-red-200 font-semibold">
+                    Confirmar exclusão do pré-cadastro de <strong>{editingPreReg.name}</strong>?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deletePreReg(editingPreReg.token);
+                        setEditingPreReg(null);
+                        setConfirmDelete(false);
+                      }}
+                      className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+                    >
+                      Sim, Excluir
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingStudent && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!isValidPasswordInput(editingStudent.password)) {
+                notifySyncError('A senha do aluno deve ter pelo menos 4 caracteres.');
+                return;
+              }
+              const validTitular =
+                editingStudent.familyRole === 'dependente' && editingStudent.familyTitularId
+                  ? studentsRef.current.find(s => s.id === editingStudent.familyTitularId && s.id !== editingStudent.id)
+                  : null;
+
+              if (editingStudent.familyRole === 'dependente' && !validTitular) {
+                notifySyncError('Selecione um titular válido para o dependente antes de salvar.');
+                return;
+              }
+
+              const nextPaidComp =
+                editingStudent.paymentStatus === 'Em dia'
+                  ? (editingStudent.paidCompetence || currentCompetence)
+                  : '';
+              const previousStudent = studentsRef.current.find(s => s.id === editingStudent.id);
+              const beltChanged = previousStudent && previousStudent.beltId !== editingStudent.beltId;
+              const logDesc = beltChanged
+                ? `alterou a faixa de ${editingStudent.name} (${editingStudent.code}) para ${editingStudent.beltId} (graus e aulas zerados)`
+                : `atualizou a ficha do aluno ${editingStudent.name} (${editingStudent.code})`;
+
+              await saveStudent(
+                {
+                  ...editingStudent,
+                  password: String(editingStudent.password).trim(),
+                  age: calculateAge(editingStudent.birthDate) ?? editingStudent.age ?? 18,
+                  degrees: Number(editingStudent.degrees) || 0,
+                  classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
+                  monthsInBelt: Number(editingStudent.monthsInBelt) || 0,
+                  fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
+                  creditBalance: editingStudent.familyRole === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
+                  lastPaidDate: editingStudent.lastPaidDate || '',
+                  lastPaidAmount: editingStudent.lastPaidAmount === '' || editingStudent.lastPaidAmount === undefined
+                    ? ''
+                    : Math.max(0, Number(editingStudent.lastPaidAmount) || 0),
+                  dueDay: Number(editingStudent.dueDay) || 5,
+                  paidCompetence: nextPaidComp,
+                  isPromotedAdmin: Boolean(editingStudent.isPromotedAdmin),
+                  adminPermissions: getNormalizedAdminPermissions(editingStudent)
+                },
+                {
+                  type: beltChanged ? 'TROCA_FAIXA' : 'EDICAO_ALUNO',
+                  description: logDesc
+                }
+              );
+              setEditingStudent(null);
+              setConfirmDelete(false);
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
+                <Settings className="w-4 h-4" /> Editar Aluno
+              </h3>
+              <button
+                type="button"
+                onClick={() => { setEditingStudent(null); setConfirmDelete(false); }}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    {editingStudent.isPromotedAdmin ? 'Perfil Promovido a Admin' : 'Acesso Administrativo do Aluno'}
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Permite alternar entre Painel do Aluno e Painel de Admin (sem marcar aula para si mesmo).
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const nextPromoted = !editingStudent.isPromotedAdmin;
+                  const updatedSt = {
+                    ...editingStudent,
+                    isPromotedAdmin: nextPromoted,
+                    adminPermissions: getNormalizedAdminPermissions(editingStudent)
+                  };
+                  setEditingStudent(updatedSt);
+                  await saveStudent(updatedSt, {
+                    type: 'PROMOCAO_ADMIN',
+                    description: nextPromoted
+                      ? `promoveu o aluno ${editingStudent.name} (${editingStudent.code}) para Administrador`
+                      : `removeu a promoção de Admin do aluno ${editingStudent.name} (${editingStudent.code})`
+                  });
+                  notifyInfoToast(
+                    nextPromoted
+                      ? `${editingStudent.name} promovido a Admin!`
+                      : `Promoção de Admin removida de ${editingStudent.name}.`
+                  );
+                }}
+                className={`w-full py-2.5 rounded-xl text-xs font-black transition ${
+                  editingStudent.isPromotedAdmin
+                    ? 'bg-red-950/70 hover:bg-red-900 text-red-200 border border-red-700/60'
+                    : 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+                }`}
+              >
+                {editingStudent.isPromotedAdmin ? 'Remover Promoção de Admin' : 'Promover Perfil para Admin'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-slate-400 block mb-1">Nome Completo</label>
+                <input
+                  type="text"
+                  required
+                  value={editingStudent.name}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, name: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Login / Código</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingStudent.code}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, code: e.target.value.toUpperCase() })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Senha (mín. 4)</label>
+                  <input
+                    type="text"
+                    required
+                    value={editingStudent.password}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, password: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">WhatsApp</label>
+                  <input
+                    type="text"
+                    value={editingStudent.phone || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, phone: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">E-mail</label>
+                  <input
+                    type="email"
+                    value={editingStudent.email || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, email: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Data de Nascimento</label>
+                  <input
+                    type="date"
+                    value={editingStudent.birthDate || ''}
+                    onChange={(e) => {
+                      const birthDate = e.target.value;
+                      const age = calculateAge(birthDate) ?? editingStudent.age ?? 18;
+                      const category = getCategoryFromAge(age, birthDate);
+                      const wasKids = editingStudent.category !== 'Adultos (16+)';
+                      const validBelts = getAvailableBelts(category, birthDate, age);
+                      let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      if (wasKids && category === 'Adultos (16+)') {
+                        beltId = 'azul';
+                      }
+                      const beltChanged = beltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        birthDate,
+                        age,
+                        category,
+                        beltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Categoria</label>
+                  <select
+                    value={isKidsOrJuvenilCategory(editingStudent.category) ? 'Kids / Juvenil (7-15)' : editingStudent.category}
+                    onChange={(e) => {
+                      const category = e.target.value;
+                      const wasKids = editingStudent.category !== 'Adultos (16+)';
+                      const validBelts = getAvailableBelts(category, editingStudent.birthDate, editingStudent.age);
+                      let beltId = validBelts.some(b => b.id === editingStudent.beltId) ? editingStudent.beltId : 'branca';
+                      if (wasKids && category === 'Adultos (16+)') {
+                        beltId = 'azul';
+                      }
+                      const beltChanged = beltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        category,
+                        beltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="Adultos (16+)">Adultos (16+)</option>
+                    <option value="Kids / Juvenil (7-15)">Kids / Juvenil (7-15)</option>
+                    <option value="Baby Kids (4-6)">Baby Kids (4-6)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Faixa</label>
+                  <select
+                    value={editingStudent.beltId}
+                    onChange={(e) => {
+                      const nextBeltId = e.target.value;
+                      const beltChanged = nextBeltId !== editingStudent.beltId;
+                      setEditingStudent({
+                        ...editingStudent,
+                        beltId: nextBeltId,
+                        degrees: beltChanged ? 0 : editingStudent.degrees,
+                        classesInCurrentDegree: beltChanged ? 0 : editingStudent.classesInCurrentDegree
+                      });
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"
+                  >
+                    {getAvailableBelts(editingStudent.category, editingStudent.birthDate, editingStudent.age).map(b => (
+                      <option key={b.id} value={b.id}>{b.name}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Graus</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={8}
+                    value={editingStudent.degrees}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, degrees: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Aulas</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingStudent.classesInCurrentDegree}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, classesInCurrentDegree: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Mensalidade (R$)</label>
+                  <input
+                    type="number"
+                    disabled={editingStudent.familyRole === 'dependente'}
+                    value={editingStudent.familyRole === 'dependente' ? 0 : editingStudent.fee}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, fee: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm disabled:opacity-50"
+                  />
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Venc. (Dia)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={editingStudent.dueDay}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, dueDay: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-slate-400 block mb-1">Pagamento</label>
+                  <select
+                    value={editingStudent.paymentStatus}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, paymentStatus: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"
+                  >
+                    <option value="Em dia">Em dia</option>
+                    <option value="Aguardando aprovação">Aguardando aprovação</option>
+                    <option value="Pendente">Pendente</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-slate-400 block mb-1">Status da Conta</label>
+                  <select
+                    value={editingStudent.status || 'Ativo'}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, status: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"
+                  >
+                    <option value="Ativo">Ativo</option>
+                    <option value="Inativo">Inativo (Bloqueado)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Responsável (se menor)</label>
+                <input
+                  type="text"
+                  value={editingStudent.guardianFullName || editingStudent.guardianName || ''}
+                  onChange={(e) => setEditingStudent({
+                    ...editingStudent,
+                    guardianName: e.target.value,
+                    guardianFullName: e.target.value
+                  })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Endereço</label>
+                <input
+                  type="text"
+                  value={editingStudent.address || ''}
+                  onChange={(e) => setEditingStudent({ ...editingStudent, address: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="pt-2 space-y-2">
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+              >
+                Salvar Alterações
+              </button>
+
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Excluir Aluno
+                </button>
+              ) : (
+                <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 space-y-2 text-center">
+                  <p className="text-xs text-red-200 font-semibold">
+                    Tem certeza que deseja excluir <strong>{editingStudent.name}</strong>?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteStudent(editingStudent.id);
+                        setEditingStudent(null);
+                        setConfirmDelete(false);
+                      }}
+                      className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+                    >
+                      Sim, Excluir
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editingProf && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!isValidPasswordInput(editingProf.password)) {
+                notifySyncError('A senha do membro da equipe deve ter pelo menos 4 caracteres.');
+                return;
+              }
+              const isAnyAdmin = editingProf.role === 'admin' || editingProf.role === 'reception_admin';
+              const nextPerms = getNormalizedAdminPermissions(editingProf);
+              await saveProfessor(
+                {
+                  ...editingProf,
+                  role: editingProf.role || 'prof',
+                  login: (editingProf.login || '').trim().toUpperCase(),
+                  password: (editingProf.password || '').trim(),
+                  birthDate: editingProf.birthDate || '',
+                  ratePerClass: editingProf.ratePerClass !== undefined ? Math.max(0, Number(editingProf.ratePerClass) || 0) : (config.teacherClassRate ?? 36),
+                  degrees: isAnyAdmin ? 0 : (Number(editingProf.degrees) || 0),
+                  adminPermissions: nextPerms,
+                  photo: editingProf.photo || ''
+                },
+                {
+                  type: 'EDICAO_EQUIPE',
+                  description: `atualizou o cadastro e permissões de ${editingProf.name} (${getStaffRoleLabel(editingProf.role)})`
+                }
+              );
+              setEditingProf(null);
+              setConfirmDelete(false);
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-base text-amber-400 flex items-center gap-2">
+                <Settings className="w-4 h-4" /> Editar {getStaffRoleLabel(editingProf.role)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => { setEditingProf(null); setConfirmDelete(false); }}
+                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div>
+                <label className="text-slate-400 block mb-1">Cargo / Função</label>
+                <select
+                  value={editingProf.role || 'prof'}
+                  onChange={(e) => setEditingProf({ ...editingProf, role: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                >
+                  <option value="prof">Professor (Painel do Tatame)</option>
+                  <option value="admin">Administrador (Painel Administrativo)</option>
+                  <option value="reception_admin">Admin Recepção (Acesso Operacional Total Sem Senhas)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Nome</label>
+                <input
+                  type="text"
+                  required
+                  value={editingProf.name}
+                  onChange={(e) => setEditingProf({ ...editingProf, name: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="text-slate-400 block mb-1">Data de Nascimento</label>
+                <input
+                  type="date"
+                  value={editingProf.birthDate || ''}
+                  onChange={(e) => setEditingProf({ ...editingProf, birthDate: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                />
+              </div>
+
+              {editingProf.role !== 'admin' && editingProf.role !== 'reception_admin' && (
+                <div>
+                  <label className="text-slate-400 block mb-1">Valor por Aula (R$)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={editingProf.ratePerClass ?? config.teacherClassRate ?? 36}
+                    onChange={(e) => setEditingProf({ ...editingProf, ratePerClass: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              <div className="bg-slate-950 border border-amber-500/30 rounded-xl p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-amber-400">Acesso ao Painel</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const creds = generateStaffCredentials(editingProf.name, editingProf.role || 'prof');
+                      setEditingProf({ ...editingProf, login: creds.login, password: creds.password });
+                    }}
+                    className="text-[11px] px-2 py-1 rounded-lg bg-amber-500/20 text-amber-300 font-bold hover:bg-amber-500/30"
+                  >
+                    Gerar Aleatório
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="text-slate-400 block mb-1">Login</label>
+                    <input
+                      type="text"
+                      value={editingProf.login || ''}
+                      onChange={(e) => setEditingProf({ ...editingProf, login: e.target.value.toUpperCase() })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-slate-400 block mb-1">Senha (mín. 4)</label>
+                    <input
+                      type="text"
+                      value={editingProf.password || ''}
+                      onChange={(e) => setEditingProf({ ...editingProf, password: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {editingProf.role === 'admin' && (() => {
+                const perms = getNormalizedAdminPermissions(editingProf);
+                return (
+                  <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2.5">
+                    <div className="font-bold text-amber-400">Permissões do Administrador (Sim / Não)</div>
+                    {ADMIN_PERMISSION_OPTIONS.map(opt => {
+                      const enabled = Boolean(perms[opt.key]);
+                      return (
+                        <div
+                          key={opt.key}
+                          className="flex items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2"
+                        >
+                          <span className="text-[11px] font-semibold text-slate-200 leading-tight">
+                            {opt.label}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setEditingProf({
+                                ...editingProf,
+                                adminPermissions: { ...perms, [opt.key]: true }
+                              })}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                                enabled
+                                  ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                  : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-white'
+                              }`}
+                            >
+                              Sim
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingProf({
+                                ...editingProf,
+                                adminPermissions: { ...perms, [opt.key]: false }
+                              })}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                                !enabled
+                                  ? 'bg-red-500 text-white border-red-400'
+                                  : 'bg-slate-950 text-slate-400 border-slate-700 hover:text-white'
+                              }`}
+                            >
+                              Não
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="pt-2 space-y-2">
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition"
+              >
+                Salvar Alterações
+              </button>
+
+              {!confirmDelete ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Excluir {getStaffRoleLabel(editingProf.role)}
+                </button>
+              ) : (
+                <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 space-y-2 text-center">
+                  <p className="text-xs text-red-200 font-semibold">
+                    Confirmar exclusão de <strong>{editingProf.name}</strong>?
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteProfessor(editingProf.id);
+                        setEditingProf(null);
+                        setConfirmDelete(false);
+                      }}
+                      className="flex-1 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-bold"
+                    >
+                      Sim, Excluir
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </form>
+        </div>
+      )}
+
+      {showPreRegModal && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleCreatePreReg} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <h3 className="font-bold text-base text-white">Novo Pré-Cadastro (Gerar Link)</h3>
+            <p className="text-xs text-slate-400">O aluno receberá o link para preencher a ficha cadastral e ganhará login e senha automáticos.</p>
+            <input
+              type="text"
+              required
+              placeholder="Nome completo do aluno"
+              value={newPreName}
+              onChange={(e) => setNewPreName(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+            />
+            <input
+              type="text"
+              required
+              placeholder="Telefone / WhatsApp"
+              value={newPrePhone}
+              onChange={(e) => setNewPrePhone(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+            />
+            <input
+              type="email"
+              required
+              placeholder="E-mail"
+              value={newPreEmail}
+              onChange={(e) => setNewPreEmail(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm"
+            />
+            <div className="flex gap-2 pt-1">
+              <button type="button" onClick={() => setShowPreRegModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">
+                Cancelar
+              </button>
+              <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">
+                Gerar Link
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {manualPayStudent && (() => {
+        const payState = getEffectiveFinancialState(manualPayStudent, students, config.dueToleranceDays);
+        const payAmount = payState.chargeAmount ?? manualPayStudent.fee;
+        const nextCredit = Math.max(0, Number(manualPayStudent.creditBalance || 0) - (payState.discountApplied || 0));
+        return (
+          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
+            <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+              <h3 className="font-bold text-base">Autorizar Baixa Manual</h3>
+              <p className="text-xs text-slate-400">
+                Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong>
+                {payState.discountApplied > 0 && (
+                  <span className="text-emerald-400"> (-R$ {payState.discountApplied},00 crédito)</span>
+                )}
+                {payState.isProportional && (
+                  <span className="text-amber-300"> ({payState.chargeDays}d • cheio R$ {manualPayStudent.fee},00)</span>
+                )}
+              </p>
+              <div className="space-y-2">
+                {['Dinheiro', 'Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Banco)'].map(method => (
+                  <button
+                    key={method}
+                    onClick={() => {
+                      saveStudent(
+                        {
+                          ...manualPayStudent,
+                          paymentStatus: 'Em dia',
+                          paidCompetence: currentCompetence,
+                          lastPaidDate: new Date().toISOString().slice(0, 10),
+                          creditBalance: nextCredit,
+                          status: 'Ativo',
+                          lastPaymentMethod: method,
+                          pendingPaymentMethod: ''
+                        },
+                        {
+                          type: 'BAIXA_FINANCEIRA',
+                          description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00${payState.discountApplied > 0 ? ` (abatido R$ ${payState.discountApplied},00 de crédito)` : ''}`
+                        }
+                      );
+                      setManualPayStudent(null);
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
+                  >
+                    <span>{method}</span>
+                    <ChevronRight className="w-4 h-4 text-emerald-400" />
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">
+                Cancelar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
+      {renderInstallModal()}
+    </div>
+  );
+}
