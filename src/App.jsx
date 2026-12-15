@@ -99,6 +99,7 @@ const INITIAL_CONFIG = {
 };
 
 const FAMILY_PLANS = [
+  { id: '2k', name: '2 Kids / Irmãos (2 pessoas • desc. R$ 30)', fee: 340 },
   { id: '1a_1k', name: '1 Adulto + 1 Kids (2 pessoas)', fee: 350 },
   { id: '2a', name: '2 Adultos (2 pessoas)', fee: 360 },
   { id: '3p', name: 'Plano Familiar (3 pessoas)', fee: 500 },
@@ -741,7 +742,7 @@ export default function App() {
   const [compDueDay, setCompDueDay] = useState(5);
   const [compPhoto, setCompPhoto] = useState('');
   const [compWantFamily, setCompWantFamily] = useState(false);
-  const [compFamilyPlanId, setCompFamilyPlanId] = useState('1a_1k');
+  const [compFamilyPlanId, setCompFamilyPlanId] = useState('2k');
   const [compFamilyMembers, setCompFamilyMembers] = useState('');
   const [compAcceptedTerms, setCompAcceptedTerms] = useState(false);
 
@@ -757,7 +758,7 @@ export default function App() {
   const [savingRetroTerm, setSavingRetroTerm] = useState(false);
 
   const [showFamilyReqModal, setShowFamilyReqModal] = useState(false);
-  const [reqFamilyPlanId, setReqFamilyPlanId] = useState('1a_1k');
+  const [reqFamilyPlanId, setReqFamilyPlanId] = useState('2k');
   const [reqFamilyMembers, setReqFamilyMembers] = useState('');
   const [showPassModal, setShowPassModal] = useState(false);
   const [newStudentPass, setNewStudentPass] = useState('');
@@ -2308,7 +2309,7 @@ export default function App() {
                 )}
 
                 {(!st.familyRole || st.familyRole === 'individual') && st.familyRequest?.status !== 'pending' && (
-                  <button onClick={() => { pushNavState({ modal: 'family' }); setReqFamilyPlanId('1a_1k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
+                  <button onClick={() => { pushNavState({ modal: 'family' }); setReqFamilyPlanId('2k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
                 )}
               </div>
             </>
