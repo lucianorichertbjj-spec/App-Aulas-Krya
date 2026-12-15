@@ -1295,6 +1295,7 @@ export default function App() {
     const isMinor = age < 18;
     if (isMinor && (!compGuardianName.trim() || !isValidCpfInput(compGuardianCpf) || !isValidRgInput(compGuardianRg) || !compGuardianPhone.trim() || !compStudentConductAgreed)) return;
     if (compHasSpecialCondition && !compSpecialConditionDesc.trim()) return;
+    if (compWantFamily && !compFamilyMembers.trim()) return;
 
     const pr = preRegs.find(p => p.token === activePreRegToken) || urlPreRegFallback || (activePreRegToken ? { token: activePreRegToken, name: compName, phone: compPhone, email: compEmail, used: false } : null);
     if (!pr || isPreRegUsed(pr.used) || submittingPreReg) return;
@@ -1330,7 +1331,10 @@ export default function App() {
         termsAcceptedBy: isMinor ? `${guardianCleanName} (Responsável) + ${finalName} (Aluno/Juvenil)` : finalName, photo: compPhoto
       };
 
-      await saveStudent(newStudent, { type: 'CADASTRO_ALUNO', description: `concluiu o cadastro do aluno ${newStudent.name} (${newStudent.code})` });
+      await saveStudent(newStudent, {
+        type: 'CADASTRO_ALUNO',
+        description: `concluiu o cadastro do aluno ${newStudent.name} (${newStudent.code})${compWantFamily ? ` [Solicitou Plano Familiar: ${compFamilyMembers.trim()}]` : ''}`
+      });
       await savePreReg({ ...pr, name: finalName, phone: finalPhone, email: finalEmail, used: true, generatedCode: code });
       setCompletedCredentials({ name: newStudent.name, phone: newStudent.phone, guardianPhone: newStudent.guardianPhone, isMinor, code, password: generatedPass, studentId: newStudent.id });
     } finally { setSubmittingPreReg(false); }
@@ -1442,6 +1446,7 @@ export default function App() {
             <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 hover:text-amber-300">
               <span className="truncate underline decoration-amber-500/40 underline-offset-2">{targetStudent.name}</span>
               {targetStudent.isPromotedAdmin && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">Admin</span>}
+              {targetStudent.familyRequest?.status === 'pending' && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 shrink-0">Família</span>}
               {isBirthdayToday(targetStudent.birthDate) && <span>🎂</span>}
             </div>
             <div className="text-xs text-slate-400 truncate">{targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) • Venc. dia {targetStudent.dueDay}</div>
@@ -1566,6 +1571,51 @@ export default function App() {
               <h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Settings className="w-4 h-4" /> Ficha Cadastral do Aluno</h3>
               <button type="button" onClick={() => { setEditingStudent(null); setConfirmDelete(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
+
+            {editingStudent.familyRequest?.status === 'pending' && (
+              <div className="bg-blue-950/60 border border-blue-500/40 rounded-2xl p-3 space-y-2 text-xs">
+                <div className="font-bold text-blue-300">Solicitação de Plano Familiar Pendente</div>
+                <div className="text-slate-200">
+                  Combo: <strong>{getFamilyPlanById(editingStudent.familyRequest.planId)?.name || editingStudent.familyRequest.planId}</strong>
+                </div>
+                <div className="text-slate-300">
+                  Irmão / Familiares: <strong>{editingStudent.familyRequest.membersText}</strong>
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const plan = getFamilyPlanById(editingStudent.familyRequest.planId);
+                      const updated = {
+                        ...editingStudent,
+                        familyRole: 'titular',
+                        familyPlanId: plan?.id || editingStudent.familyRequest.planId,
+                        familyMembersNote: editingStudent.familyRequest.membersText,
+                        fee: plan?.fee || editingStudent.fee,
+                        familyRequest: null
+                      };
+                      setEditingStudent(updated);
+                      await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `aprovou o Plano Familiar (${plan?.name || 'Combo'}) de ${editingStudent.name} (${editingStudent.code})` });
+                      notifyInfoToast('Plano Familiar aprovado!');
+                    }}
+                    className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black"
+                  >
+                    Aprovar Plano
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const updated = { ...editingStudent, familyRequest: null };
+                      setEditingStudent(updated);
+                      await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `recusou o Plano Familiar de ${editingStudent.name} (${editingStudent.code})` });
+                    }}
+                    className="px-3 py-2 rounded-xl bg-red-950/70 text-red-300 font-bold"
+                  >
+                    Recusar
+                  </button>
+                </div>
+              </div>
+            )}
 
             {isMaster && (
               <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2.5">
@@ -1879,6 +1929,21 @@ export default function App() {
                 {[5, 10, 15, 20, 25].map(d => (
                   <button type="button" key={d} onClick={() => setCompDueDay(d)} className={`py-2 rounded-xl text-xs font-bold border ${compDueDay === d ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-950 text-slate-300 border-slate-800'}`}>Dia {d}</button>
                 ))}
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 text-xs">
+                <label className="flex items-center gap-2 font-bold text-amber-300 cursor-pointer">
+                  <input type="checkbox" checked={compWantFamily} onChange={(e) => setCompWantFamily(e.target.checked)} className="rounded accent-amber-500" />
+                  Quero solicitar Plano Familiar (irmãos / família)
+                </label>
+                {compWantFamily && (
+                  <div className="space-y-2 pt-1">
+                    <select value={compFamilyPlanId} onChange={(e) => setCompFamilyPlanId(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs">
+                      {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
+                    </select>
+                    <input type="text" required={compWantFamily} placeholder="Nome do irmão / familiares *" value={compFamilyMembers} onChange={(e) => setCompFamilyMembers(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
+                  </div>
+                )}
               </div>
 
               <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2.5 text-xs">
@@ -2308,6 +2373,12 @@ export default function App() {
                   </button>
                 )}
 
+                {st.familyRequest?.status === 'pending' && (
+                  <div className="text-[11px] text-blue-300 bg-blue-500/10 border border-blue-500/30 rounded-xl p-2.5">
+                    Solicitação de Plano Familiar enviada ({st.familyRequest.membersText}) — aguardando aprovação.
+                  </div>
+                )}
+
                 {(!st.familyRole || st.familyRole === 'individual') && st.familyRequest?.status !== 'pending' && (
                   <button onClick={() => { pushNavState({ modal: 'family' }); setReqFamilyPlanId('2k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
                 )}
@@ -2318,12 +2389,12 @@ export default function App() {
 
         {showFamilyReqModal && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }); setShowFamilyReqModal(false); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }, { type: 'PLANO_FAMILIAR', description: `solicitou Plano Familiar (${getFamilyPlanById(reqFamilyPlanId)?.name || reqFamilyPlanId}) para: ${reqFamilyMembers.trim()}` }); setShowFamilyReqModal(false); notifyInfoToast('Solicitação de Plano Familiar enviada!'); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
               <select value={reqFamilyPlanId} onChange={(e) => setReqFamilyPlanId(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
                 {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
               </select>
-              <input type="text" required placeholder="Nomes dos familiares" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+              <input type="text" required placeholder="Nome do irmão / familiares" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
                 <button type="button" onClick={() => setShowFamilyReqModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Enviar</button>
@@ -2699,17 +2770,36 @@ export default function App() {
                 </div>
               )}
 
-              {adminView === 'financeiro' && sortedFinancialStudents.map(st => {
-                const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
-                return (
-                  <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
-                    <div><div className="font-bold text-sm text-white">{st.name}</div><div className="text-xs text-slate-400">R$ {fin.chargeAmount},00 • Venc. dia {st.dueDay} • {fin.paymentStatus}</div></div>
-                    {fin.paymentStatus === 'Em dia' ? <span className="text-xs font-bold text-emerald-400">Em dia ✓</span> : (
-                      <button type="button" onClick={() => { pushNavState({ modal: 'manualPay', id: st.id }); setManualPayStudent(st); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
-                    )}
-                  </div>
-                );
-              })}
+              {adminView === 'financeiro' && (
+                <div className="space-y-2.5">
+                  {familyRequests.map(reqSt => {
+                    const reqPlan = getFamilyPlanById(reqSt.familyRequest?.planId);
+                    return (
+                      <div key={`fam_${reqSt.id}`} className="bg-blue-950/50 border border-blue-500/40 rounded-2xl p-3.5 space-y-2">
+                        <div className="font-bold text-sm text-blue-200">Plano Familiar • {reqSt.name}</div>
+                        <div className="text-xs text-slate-300">Combo: <strong>{reqPlan?.name || reqSt.familyRequest?.planId}</strong> — R$ {reqPlan?.fee || reqSt.fee},00</div>
+                        <div className="text-xs text-amber-300">Irmão / Familiares: {reqSt.familyRequest?.membersText}</div>
+                        <div className="flex gap-2 pt-1">
+                          <button type="button" onClick={() => saveStudent({ ...reqSt, familyRole: 'titular', familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId, familyMembersNote: reqSt.familyRequest?.membersText, fee: reqPlan?.fee || reqSt.fee, familyRequest: null }, { type: 'PLANO_FAMILIAR', description: `aprovou Plano Familiar de ${reqSt.name} (${reqSt.code})` })} className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black">Aprovar Plano</button>
+                          <button type="button" onClick={() => saveStudent({ ...reqSt, familyRequest: null })} className="px-3 py-1.5 rounded-xl bg-red-950/70 text-red-300 text-xs font-bold">Recusar</button>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  {sortedFinancialStudents.map(st => {
+                    const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
+                    return (
+                      <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
+                        <div><div className="font-bold text-sm text-white">{st.name}</div><div className="text-xs text-slate-400">R$ {fin.chargeAmount},00 • Venc. dia {st.dueDay} • {fin.paymentStatus}</div></div>
+                        {fin.paymentStatus === 'Em dia' ? <span className="text-xs font-bold text-emerald-400">Em dia ✓</span> : (
+                          <button type="button" onClick={() => { pushNavState({ modal: 'manualPay', id: st.id }); setManualPayStudent(st); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -2760,7 +2850,7 @@ export default function App() {
             { id: 'horarios', label: `Horários & Presenças (${allPendingCheckinStudents.length + pendingTeacherCheckinProfs.length})` },
             { id: 'precadastro', label: `Pré-Cadastrados (${pendingPreRegs.length})` },
             { id: 'cadastrados', label: `Cadastrados (${students.length})` },
-            { id: 'financeiro', label: `Financeiro (${overdueCount} venc. • ${awaitingApprovalCount} an.)` },
+            { id: 'financeiro', label: `Financeiro (${overdueCount} venc. • ${familyRequests.length + awaitingApprovalCount} pend.)` },
             { id: 'controle_master', label: 'Finanças & Estoque' },
             { id: 'historico', label: `Histórico (${auditLogs.length})` },
             { id: 'config', label: 'Configurações' }
@@ -2922,6 +3012,62 @@ export default function App() {
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">Recebido ({currentCompetence})</div><div className="text-xl font-black text-emerald-400">R$ {totalRevenue},00</div></div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">A Receber / Vencidos</div><div className="text-xl font-black text-amber-400">R$ {pendingRevenue},00</div></div>
             </div>
+
+            {familyRequests.length > 0 && (
+              <div className="bg-blue-950/50 border border-blue-500/40 rounded-2xl p-4 space-y-2.5">
+                <div className="text-xs font-black text-blue-300 uppercase">Solicitações de Plano Familiar ({familyRequests.length})</div>
+                {familyRequests.map(reqSt => {
+                  const reqPlan = getFamilyPlanById(reqSt.familyRequest?.planId);
+                  return (
+                    <div key={`fam_${reqSt.id}`} className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
+                      <div>
+                        <div className="font-bold text-sm text-white">{reqSt.name} <span className="text-xs text-slate-400">({reqSt.category})</span></div>
+                        <div className="text-xs text-emerald-400 font-semibold">Combo: {reqPlan?.name || reqSt.familyRequest?.planId} — R$ {reqPlan?.fee || reqSt.fee},00</div>
+                        <div className="text-xs text-amber-300">Irmão / Familiares: {reqSt.familyRequest?.membersText}</div>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => saveStudent({
+                            ...reqSt,
+                            familyRole: 'titular',
+                            familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId,
+                            familyMembersNote: reqSt.familyRequest?.membersText,
+                            fee: reqPlan?.fee || reqSt.fee,
+                            familyRequest: null
+                          }, { type: 'PLANO_FAMILIAR', description: `aprovou Plano Familiar (${reqPlan?.name || reqSt.familyRequest?.planId}) de ${reqSt.name} (${reqSt.code})` })}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black"
+                        >
+                          Aprovar Plano (R$ {reqPlan?.fee || reqSt.fee},00)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openAdminStudentFicha({
+                            ...reqSt,
+                            familyRole: 'titular',
+                            familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId,
+                            familyMembersNote: reqSt.familyRequest?.membersText,
+                            fee: reqPlan?.fee || reqSt.fee,
+                            familyRequest: null
+                          })}
+                          className="px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 text-xs font-bold"
+                        >
+                          Editar Ficha
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveStudent({ ...reqSt, familyRequest: null }, { type: 'PLANO_FAMILIAR', description: `recusou Plano Familiar de ${reqSt.name} (${reqSt.code})` })}
+                          className="px-3 py-1.5 rounded-lg bg-red-950/70 text-red-300 text-xs font-bold"
+                        >
+                          Recusar
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <div className="flex gap-2 overflow-x-auto pb-1">
               {[
                 { id: 'todos', label: 'Todos' },
