@@ -707,6 +707,7 @@ export default function App() {
   const [profProfileName, setProfProfileName] = useState('');
   const [profProfileBirthDate, setProfProfileBirthDate] = useState('');
   const [profProfilePhoto, setProfProfilePhoto] = useState('');
+  const [viewingProfId, setViewingProfId] = useState(null);
 
   const [showForgotModal, setShowForgotModal] = useState(false);
   const [forgotEmail, setForgotEmail] = useState('');
@@ -825,6 +826,7 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPopState = () => {
+      if (viewingProfId) { setViewingProfId(null); return; }
       if (editingStudent) { setEditingStudent(null); setConfirmDelete(false); return; }
       if (editingProf) { setEditingProf(null); setConfirmDelete(false); return; }
       if (editingPreReg) { setEditingPreReg(null); setConfirmDelete(false); return; }
@@ -848,7 +850,7 @@ export default function App() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [
-    editingStudent, editingProf, editingPreReg, editingSchedule,
+    viewingProfId, editingStudent, editingProf, editingPreReg, editingSchedule,
     showPreRegModal, showPixModal, showPassModal, showFamilyReqModal,
     showProfProfileModal, showInstallModal, manualPayStudent, feeEditStudent, creditModalStudent,
     adminView, selectedFolder, studentTab, profTab
@@ -911,6 +913,7 @@ export default function App() {
 
   const currentStudent = useMemo(() => students.find(s => s.id === loggedStudentId) || null, [students, loggedStudentId]);
   const currentProfessor = useMemo(() => professors.find(p => p.id === loggedProfId) || null, [professors, loggedProfId]);
+  const viewingProfessor = useMemo(() => professors.find(p => p.id === viewingProfId) || null, [professors, viewingProfId]);
   const isPromotedStudentAdmin = Boolean(role === 'student' && currentStudent?.isPromotedAdmin);
 
   const actorName = useMemo(() => {
@@ -1205,7 +1208,7 @@ export default function App() {
   // HANDLERS DE NAVEGAÇÃO E LOGIN
   // =========================================================================
   const handleLogout = () => {
-    setRole(null); setLoggedStudentId(null); setLoggedProfId(null); setSelectedFolder(null);
+    setRole(null); setLoggedStudentId(null); setLoggedProfId(null); setViewingProfId(null); setSelectedFolder(null);
     setAdminView('menu'); setAdminGlobalSearch(''); setAdminOnlyPendingFilter(false); setCreatedPreRegShare(null);
     setStudentTab('meu_perfil'); setTeamSearch(''); setProfTab('chamada'); setPromotedPanelMode('student');
     setActivePreRegToken(null); setUrlPreRegFallback(null);
@@ -2897,6 +2900,7 @@ export default function App() {
     { id: 'professores', title: 'Professores & Admins', subtitle: 'Equipe e alunos promovidos', count: visibleStaff.length + promotedAdminStudents.length, items: visibleStaff }
   ];
   const currentFolderObj = folderDefinitions.find(f => f.id === selectedFolder);
+  const viewingProfStats = viewingProfessor ? getProfessorMonthlyStats(viewingProfessor, config.teacherClassRate ?? 36) : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
@@ -2959,15 +2963,26 @@ export default function App() {
                 {selectedFolder === 'professores' ? (
                   <div className="space-y-4">
                     <div className="grid sm:grid-cols-2 gap-3">
-                      {visibleStaff.filter(p => matchesSearchQuery(p, searchNorm)).map(prof => (
-                        <div key={prof.id} onClick={() => { pushNavState({ modal: 'prof', id: prof.id }); setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/40">
-                          <div>
-                            <div className="font-bold text-sm">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
-                            <div className="text-xs text-slate-400">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • Login: <span className="font-mono">{prof.login}</span></div>
+                      {visibleStaff.filter(p => matchesSearchQuery(p, searchNorm)).map(prof => {
+                        const pStats = getProfessorMonthlyStats(prof, config.teacherClassRate ?? 36);
+                        return (
+                          <div key={prof.id} onClick={() => { pushNavState({ modal: 'profDetail', id: prof.id }); setViewingProfId(prof.id); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-2 cursor-pointer hover:border-amber-500/40">
+                            <div className="min-w-0">
+                              <div className="font-bold text-sm truncate">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
+                              <div className="text-xs text-slate-400 truncate">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • {pStats.currentClasses} aula(s) no mês</div>
+                              <div className="text-[11px] text-emerald-400 mt-0.5">Toque para ver aulas, datas e horários</div>
+                            </div>
+                            <button
+                              type="button"
+                              title="Editar acesso e permissões"
+                              onClick={(e) => { e.stopPropagation(); pushNavState({ modal: 'prof', id: prof.id }); setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }}
+                              className="p-2 rounded-xl bg-slate-800 text-amber-400 hover:bg-amber-500 hover:text-slate-950 shrink-0"
+                            >
+                              <Settings className="w-4 h-4" />
+                            </button>
                           </div>
-                          <Settings className="w-4 h-4 text-slate-400" />
-                        </div>
-                      ))}
+                        );
+                      })}
 
                       {promotedAdminStudents.filter(st => matchesSearchQuery(st, searchNorm)).map(st => (
                         <div key={`promo_${st.id}`} onClick={() => openAdminStudentFicha(st)} className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-400">
@@ -3028,7 +3043,23 @@ export default function App() {
               return (
                 <div key={prof.id} className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between">
                   <div><div className="font-bold text-sm">{prof.name}</div><div className="text-xs text-amber-300">{pCheck.label}</div></div>
-                  <button type="button" onClick={() => saveProfessor({ ...prof, taughtHistory: [{ id: generateUniqueId('prof_att'), date: pCheck.date || getTodayDatePtBr(), competence: currentCompetence, label: pCheck.label, amount: unitRate }, ...(prof.taughtHistory || [])], pendingTeacherCheckin: null })} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black">Aprovar Aula</button>
+                  <button
+                    type="button"
+                    onClick={() => saveProfessor({
+                      ...prof,
+                      taughtHistory: [{
+                        id: generateUniqueId('prof_att'),
+                        date: pCheck.date || getTodayDatePtBr(),
+                        competence: currentCompetence,
+                        label: pCheck.label,
+                        amount: unitRate
+                      }, ...(prof.taughtHistory || [])],
+                      pendingTeacherCheckin: null
+                    })}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black"
+                  >
+                    Aprovar Aula
+                  </button>
                 </div>
               );
             })}
@@ -3238,6 +3269,76 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {viewingProfessor && viewingProfStats && (
+        <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-4 my-auto max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-3 min-w-0">
+                {viewingProfessor.photo ? (
+                  <img src={viewingProfessor.photo} alt={viewingProfessor.name} className="w-12 h-12 rounded-full object-cover border border-amber-500/40 shrink-0" />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-slate-800 flex items-center justify-center font-black text-amber-400 shrink-0">{viewingProfessor.name[0]}</div>
+                )}
+                <div className="min-w-0">
+                  <h3 className="font-bold text-base text-white truncate">{viewingProfessor.name}</h3>
+                  <p className="text-xs text-slate-400 truncate">Faixa {viewingProfessor.beltId || 'preta'} ({viewingProfessor.degrees || 0}º) • Login: <span className="font-mono">{viewingProfessor.login}</span></p>
+                </div>
+              </div>
+              <button type="button" onClick={() => setViewingProfId(null)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[11px] text-slate-400">Aulas Dadas ({viewingProfStats.currentComp})</div>
+                <div className="text-xl font-black text-amber-400 mt-0.5">{viewingProfStats.currentClasses}</div>
+              </div>
+              <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3">
+                <div className="text-[11px] text-slate-400">Repasse do Mês</div>
+                <div className="text-xl font-black text-emerald-400 mt-0.5">R$ {viewingProfStats.currentEarned},00</div>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-bold text-slate-300 uppercase">Datas e Horários das Aulas Dadas ({viewingProfStats.history.length})</div>
+              {viewingProfStats.history.length === 0 ? (
+                <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">
+                  Nenhuma aula registrada/aprovada para este professor ainda.
+                </div>
+              ) : (
+                <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                  {viewingProfStats.history.map(item => (
+                    <div key={item.id} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-bold text-white truncate">{item.label || 'Aula Confirmada'}</div>
+                        <div className="text-[11px] text-slate-400 font-mono">Data: {item.date} • Comp.: {item.competence || viewingProfStats.currentComp}</div>
+                      </div>
+                      <span className="text-emerald-400 font-bold shrink-0">R$ {Number(item.amount ?? viewingProfStats.unitRate) || 0},00</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const targetProf = viewingProfessor;
+                  setViewingProfId(null);
+                  pushNavState({ modal: 'prof', id: targetProf.id });
+                  setEditingProf({ ...targetProf, adminPermissions: getNormalizedAdminPermissions(targetProf) });
+                  setConfirmDelete(false);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
+              >
+                Editar Cadastro / Permissões
+              </button>
+              <button type="button" onClick={() => setViewingProfId(null)} className="px-4 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Fechar</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editingProf && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
