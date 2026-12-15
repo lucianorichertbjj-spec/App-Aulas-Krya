@@ -199,6 +199,7 @@ function generateUniqueId(prefix = 'id') {
 }
 
 function getStaffRoleLabel(memberRole) {
+  if (memberRole === 'promoted_student') return 'Aluno/Admin';
   if (memberRole === 'reception_admin') return 'Admin Recepção';
   if (memberRole === 'admin') return 'Admin';
   return 'Prof';
@@ -884,6 +885,7 @@ export default function App() {
   }, [currentProfessor, currentStudent, isPromotedStudentAdmin, role]);
 
   const onlyProfessors = useMemo(() => professors.filter(p => p.role !== 'admin' && p.role !== 'reception_admin'), [professors]);
+  const promotedAdminStudents = useMemo(() => students.filter(s => Boolean(s.isPromotedAdmin)), [students]);
   const pendingPreRegs = useMemo(() => dedupePreRegs(preRegs).filter(p => !isPreRegUsed(p.used)), [preRegs]);
   const todayBirthdays = useMemo(() => students.filter(s => isBirthdayToday(s.birthDate)), [students]);
   const upcomingBirthdays = useMemo(() => students.map(s => ({ student: s, days: getDaysUntilBirthday(s.birthDate) })).filter(x => x.days !== null && x.days >= 1 && x.days <= 7).sort((a, b) => a.days - b.days), [students]);
@@ -1395,6 +1397,7 @@ export default function App() {
           <div className="min-w-0 flex-1">
             <div className="font-bold text-sm text-white truncate flex items-center gap-1.5 hover:text-amber-300">
               <span className="truncate underline decoration-amber-500/40 underline-offset-2">{targetStudent.name}</span>
+              {targetStudent.isPromotedAdmin && <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">Admin</span>}
               {isBirthdayToday(targetStudent.birthDate) && <span>🎂</span>}
             </div>
             <div className="text-xs text-slate-400 truncate">{targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) • Venc. dia {targetStudent.dueDay}</div>
@@ -1521,7 +1524,7 @@ export default function App() {
             </div>
 
             {isMaster && (
-              <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2">
+              <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2.5">
                 <div className="text-xs font-bold text-amber-300 flex items-center gap-1.5"><ShieldCheck className="w-4 h-4" /> {editingStudent.isPromotedAdmin ? 'Perfil Promovido a Admin' : 'Acesso Administrativo do Aluno'}</div>
                 <button
                   type="button"
@@ -1536,6 +1539,23 @@ export default function App() {
                 >
                   {editingStudent.isPromotedAdmin ? 'Remover Promoção de Admin' : 'Promover Perfil para Admin'}
                 </button>
+
+                {editingStudent.isPromotedAdmin && (() => {
+                  const perms = getNormalizedAdminPermissions(editingStudent);
+                  return (
+                    <div className="space-y-1.5 pt-1 border-t border-slate-800">
+                      <div className="text-[11px] font-bold text-amber-400">Permissões do Painel Admin (Sim / Não)</div>
+                      {ADMIN_PERMISSION_OPTIONS.map(opt => (
+                        <div key={opt.key} className="flex items-center justify-between bg-slate-900 px-3 py-1.5 rounded-xl text-[11px]">
+                          <span>{opt.label}</span>
+                          <button type="button" onClick={() => setEditingStudent({ ...editingStudent, adminPermissions: { ...perms, [opt.key]: !perms[opt.key] } })} className={`px-2 py-0.5 rounded font-bold ${perms[opt.key] ? 'bg-emerald-500 text-slate-950' : 'bg-red-500 text-white'}`}>
+                            {perms[opt.key] ? 'Sim' : 'Não'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
@@ -2228,6 +2248,10 @@ export default function App() {
                   </span>
                 </div>
 
+                {!fin.isDependent && fin.paymentStatus === 'Em dia' && (
+                  <p className="text-[11px] text-slate-400">Próxima cobrança libera automaticamente na virada do mês.</p>
+                )}
+
                 {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status !== 'pending' && (
                   <button
                     onClick={() => { setCopiedPix(false); setPayModalStep('choose'); setShowPixModal(true); }}
@@ -2653,7 +2677,7 @@ export default function App() {
     { id: 'adultos', title: 'Alunos Adultos', subtitle: '16+ anos', count: adultStudents.length, items: adultStudents },
     { id: 'kids', title: 'Kids / Juvenil', subtitle: '7 a 15 anos', count: kidsStudents.length, items: kidsStudents },
     { id: 'baby_kids', title: 'Baby Kids', subtitle: '4 a 6 anos', count: babyKidsStudents.length, items: babyKidsStudents },
-    { id: 'professores', title: 'Professores & Admins', subtitle: 'Equipe Krya BJJ', count: visibleStaff.length, items: visibleStaff }
+    { id: 'professores', title: 'Professores & Admins', subtitle: 'Equipe e alunos promovidos', count: visibleStaff.length + promotedAdminStudents.length, items: visibleStaff }
   ];
   const currentFolderObj = folderDefinitions.find(f => f.id === selectedFolder);
 
@@ -2720,6 +2744,17 @@ export default function App() {
                             <div className="text-xs text-slate-400">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • Login: <span className="font-mono">{prof.login}</span></div>
                           </div>
                           <Settings className="w-4 h-4 text-slate-400" />
+                        </div>
+                      ))}
+
+                      {promotedAdminStudents.filter(st => normalizeSearchText(st.name).includes(searchNorm) || normalizeSearchText(st.code).includes(searchNorm)).map(st => (
+                        <div key={`promo_${st.id}`} onClick={() => openAdminStudentFicha(st)} className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-400">
+                          <div>
+                            <div className="font-bold text-sm">{st.name} <span className="text-[10px] text-amber-300 font-bold">(Aluno/Admin)</span></div>
+                            <div className="text-xs text-slate-400">Faixa {st.beltId} ({st.degrees || 0}º) • Login: <span className="font-mono">{st.code}</span></div>
+                            <div className="text-[11px] text-amber-400 mt-0.5">Toque para configurar permissões do painel Admin</div>
+                          </div>
+                          <Settings className="w-4 h-4 text-amber-400" />
                         </div>
                       ))}
                     </div>
