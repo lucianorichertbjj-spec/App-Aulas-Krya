@@ -1449,7 +1449,10 @@ export default function App() {
               {targetStudent.familyRequest?.status === 'pending' && <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/40 shrink-0">Família</span>}
               {isBirthdayToday(targetStudent.birthDate) && <span>🎂</span>}
             </div>
-            <div className="text-xs text-slate-400 truncate">{targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) • Venc. dia {targetStudent.dueDay}</div>
+            <div className="text-xs text-slate-400 truncate">
+              {targetStudent.code} • Faixa {targetStudent.beltId} ({targetStudent.degrees}º) •{' '}
+              {fin.isDependent ? `Dependente de ${fin.titular.name}` : `Venc. dia ${targetStudent.dueDay}`}
+            </div>
             <div className="flex flex-wrap gap-1 mt-1">
               {fin.isBlocked && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">{fin.isOverdue ? 'Mensalidade Vencida' : 'Bloqueado / Inativo'}</span>}
               {targetStudent.hasSpecialCondition && !fin.hasMedicalReport && (
@@ -1541,6 +1544,12 @@ export default function App() {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!isValidPasswordInput(editingStudent.password)) { notifySyncError('A senha do aluno deve ter pelo menos 4 caracteres.'); return; }
+              const roleFam = editingStudent.familyRole || 'individual';
+              const titularId = roleFam === 'dependente' ? (editingStudent.familyTitularId || '') : '';
+              if (roleFam === 'dependente' && !titularId) {
+                notifySyncError('Selecione o irmão/aluno titular responsável pelo pagamento.');
+                return;
+              }
               const nextPaidComp = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.paidCompetence || currentCompetence) : '';
               const nextLastPaidDate = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10)) : '';
               const prevSt = studentsRef.current.find(s => s.id === editingStudent.id);
@@ -1552,8 +1561,11 @@ export default function App() {
                   age: calculateAge(editingStudent.birthDate) ?? editingStudent.age ?? 18,
                   degrees: Number(editingStudent.degrees) || 0,
                   classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
-                  fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
-                  creditBalance: editingStudent.familyRole === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
+                  familyRole: roleFam,
+                  familyTitularId: titularId,
+                  familyPlanId: roleFam === 'titular' ? (editingStudent.familyPlanId || '2k') : '',
+                  fee: roleFam === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
+                  creditBalance: roleFam === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
                   dueDay: Number(editingStudent.dueDay) || 5,
                   paidCompetence: nextPaidComp,
                   lastPaidDate: nextLastPaidDate,
@@ -1616,6 +1628,66 @@ export default function App() {
                 </div>
               </div>
             )}
+
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
+              <div className="font-bold text-amber-300">Vínculo Familiar & Responsável pelo Pagamento</div>
+              <div>
+                <label className="text-slate-400 block mb-1">Tipo de Matrícula</label>
+                <select
+                  value={editingStudent.familyRole || 'individual'}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    if (nextRole === 'titular') {
+                      const plan = getFamilyPlanById(editingStudent.familyPlanId || '2k') || FAMILY_PLANS[0];
+                      setEditingStudent({ ...editingStudent, familyRole: 'titular', familyTitularId: '', familyPlanId: plan.id, fee: plan.fee });
+                    } else if (nextRole === 'dependente') {
+                      const firstOther = students.find(s => s.id !== editingStudent.id);
+                      setEditingStudent({ ...editingStudent, familyRole: 'dependente', familyTitularId: editingStudent.familyTitularId || firstOther?.id || '', fee: 0 });
+                    } else {
+                      const defaultFee = editingStudent.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
+                      setEditingStudent({ ...editingStudent, familyRole: 'individual', familyTitularId: '', familyPlanId: '', fee: defaultFee });
+                    }
+                  }}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                >
+                  <option value="individual">Individual (Paga sozinho)</option>
+                  <option value="titular">Titular do Plano Familiar (Responsável pelo pagamento)</option>
+                  <option value="dependente">Dependente / Irmão (Pagamento fica no titular)</option>
+                </select>
+              </div>
+
+              {(editingStudent.familyRole || 'individual') === 'titular' && (
+                <div>
+                  <label className="text-slate-400 block mb-1">Combo Familiar</label>
+                  <select
+                    value={editingStudent.familyPlanId || '2k'}
+                    onChange={(e) => {
+                      const plan = getFamilyPlanById(e.target.value);
+                      setEditingStudent({ ...editingStudent, familyPlanId: e.target.value, fee: plan ? plan.fee : editingStudent.fee });
+                    }}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
+                  >
+                    {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
+                  </select>
+                </div>
+              )}
+
+              {(editingStudent.familyRole || 'individual') === 'dependente' && (
+                <div>
+                  <label className="text-slate-400 block mb-1">Irmão / Aluno Titular que Paga</label>
+                  <select
+                    value={editingStudent.familyTitularId || ''}
+                    onChange={(e) => setEditingStudent({ ...editingStudent, familyTitularId: e.target.value })}
+                    className="w-full bg-slate-900 border border-emerald-500/40 rounded-xl px-3 py-2 text-sm"
+                  >
+                    <option value="">Selecione o irmão titular...</option>
+                    {students.filter(s => s.id !== editingStudent.id).map(s => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.code} • R$ {s.fee},00)</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             {isMaster && (
               <div className="bg-slate-950 border border-amber-500/40 rounded-2xl p-3 space-y-2.5">
@@ -3085,17 +3157,29 @@ export default function App() {
               return (
                 <div key={st.id} className={`bg-slate-900 border rounded-2xl p-3.5 flex items-center justify-between gap-2 ${fin.paymentStatus === 'Vencido' ? 'border-red-500/40' : 'border-slate-800'}`}>
                   <div>
-                    <div className="font-bold text-sm text-white">{st.name} {fin.paymentStatus === 'Vencido' && <span className="text-[10px] bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full ml-1">Vencido</span>}</div>
-                    <div className="text-xs text-slate-400">R$ {fin.chargeAmount},00 • Venc. dia {st.dueDay} • {fin.paymentStatus}</div>
+                    <div className="font-bold text-sm text-white">
+                      {st.name}{' '}
+                      {fin.isDependent && <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full ml-1">Dependente de {fin.titular.name}</span>}
+                      {fin.paymentStatus === 'Vencido' && <span className="text-[10px] bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full ml-1">Vencido</span>}
+                    </div>
+                    <div className="text-xs text-slate-400">
+                      {fin.isDependent ? `R$ 0,00 (Responsável: ${fin.titular.name}) • ${fin.paymentStatus}` : `R$ ${fin.chargeAmount},00 • Venc. dia ${st.dueDay} • ${fin.paymentStatus}`}
+                    </div>
                   </div>
                   <div className="flex gap-1.5">
-                    {fin.paymentStatus === 'Em dia' ? (
+                    {fin.isDependent ? (
+                      <button type="button" onClick={() => openAdminStudentFicha(st)} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Vínculo</button>
+                    ) : fin.paymentStatus === 'Em dia' ? (
                       <button onClick={() => saveStudent({ ...st, paymentStatus: 'Pendente', paidCompetence: '', lastPaidDate: '' })} className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold">Em dia ✓</button>
                     ) : (
                       <button onClick={() => { pushNavState({ modal: 'manualPay', id: st.id }); setManualPayStudent(st); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
                     )}
-                    <button type="button" onClick={() => { pushNavState({ modal: 'fee', id: st.id }); setFeeEditStudent(st); setFeeEditValue(String(st.fee ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Valor</button>
-                    <button type="button" onClick={() => { pushNavState({ modal: 'credit', id: st.id }); setCreditModalStudent(st); setCreditPaidDate(st.lastPaidDate || ''); setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0)); setCreditBalanceInput(String(st.creditBalance ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-emerald-300 text-xs font-bold">Crédito</button>
+                    {!fin.isDependent && (
+                      <>
+                        <button type="button" onClick={() => { pushNavState({ modal: 'fee', id: st.id }); setFeeEditStudent(st); setFeeEditValue(String(st.fee ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Valor</button>
+                        <button type="button" onClick={() => { pushNavState({ modal: 'credit', id: st.id }); setCreditModalStudent(st); setCreditPaidDate(st.lastPaidDate || ''); setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0)); setCreditBalanceInput(String(st.creditBalance ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-emerald-300 text-xs font-bold">Crédito</button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
