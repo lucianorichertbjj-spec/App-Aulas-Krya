@@ -70,10 +70,13 @@ const INITIAL_STOCK_ITEMS = [
 const INITIAL_MASTER_FINANCE = { waterBill: 0, electricityBill: 0, otherExpenses: 0, stockItems: INITIAL_STOCK_ITEMS };
 
 const INITIAL_SCHEDULES = [
-  { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Qua / Sex' },
-  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-15)', tatame: 'Tatame 1', days: 'Seg a Sex' },
-  { id: 'h_1930_inic', time: '19:30', title: 'Adultos Iniciantes', tatame: 'Tatame 2', days: 'Seg a Sex' },
-  { id: 'h_1930_adul', time: '19:30', title: 'Adultos (16+)', tatame: 'Tatame 1', days: 'Seg a Sex' },
+  { id: 'h_0715_adul', time: '07:15', title: 'Adulto', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
+  { id: 'h_1030_open_sab', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Sábado' },
+  { id: 'h_1030_open_dom', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Domingo' },
+  { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Ter' },
+  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-16)', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
+  { id: 'h_1930_inic', time: '19:30', title: 'Adultos Iniciantes', tatame: 'Tatame 1', days: 'Ter e Qui' },
+  { id: 'h_1930_adul', time: '19:30', title: 'Adultos Intermediário e avançado', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
   { id: 'h_2030_spar', time: '20:30', title: 'Adultos / Sparring', tatame: 'Tatame 1', days: 'Seg a Sex' },
 ];
 
@@ -132,8 +135,66 @@ const KIDS_BELTS = [
 ];
 
 // =========================================================================
-// UTILITÁRIOS E CÁLCULOS
+// UTILITÁRIOS, ORDENAÇÃO DE HORÁRIOS E DATAS DE TREINO
 // =========================================================================
+function parseTimeToMinutes(timeStr = '00:00') {
+  const m = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return 24 * 60;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (Number.isNaN(h) || Number.isNaN(min)) return 24 * 60;
+  return h * 60 + min;
+}
+
+function sortSchedulesChronologically(list = []) {
+  return [...list].sort((a, b) => {
+    const diff = parseTimeToMinutes(a?.time) - parseTimeToMinutes(b?.time);
+    if (diff !== 0) return diff;
+    return String(a?.title || '').localeCompare(String(b?.title || ''), 'pt-BR');
+  });
+}
+
+function extractTargetWeekdays(schedule, baseDate = new Date()) {
+  const titleNorm = String(schedule?.title || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const daysNorm = String(schedule?.days || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const isOpenMat = titleNorm.includes('open mat');
+
+  // Open Mat é apenas nas sextas (5), sábados (6) e domingos (0)
+  if (isOpenMat) {
+    const weekendDays = [];
+    if (daysNorm.includes('sex')) weekendDays.push(5);
+    if (daysNorm.includes('sab')) weekendDays.push(6);
+    if (daysNorm.includes('dom')) weekendDays.push(0);
+    return weekendDays.length > 0 ? weekendDays : [5, 6, 0];
+  }
+
+  const found = [];
+  if (daysNorm.includes('dom')) found.push(0);
+  if (daysNorm.includes('seg')) found.push(1);
+  if (daysNorm.includes('ter')) found.push(2);
+  if (daysNorm.includes('qua')) found.push(3);
+  if (daysNorm.includes('qui')) found.push(4);
+  if (daysNorm.includes('sex')) found.push(5);
+  if (daysNorm.includes('sab')) found.push(6);
+  if (daysNorm.includes('seg a sex')) return [1, 2, 3, 4, 5];
+  if (found.length > 0) return found;
+
+  return [baseDate.getDay()];
+}
+
+function getScheduleOccurrenceDateLabel(schedule, baseDate = new Date()) {
+  const allowedWeekdays = extractTargetWeekdays(schedule, baseDate);
+  const start = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+
+  for (let offset = 0; offset <= 7; offset++) {
+    const candidate = new Date(start.getFullYear(), start.getMonth(), start.getDate() + offset);
+    if (allowedWeekdays.includes(candidate.getDay())) {
+      return candidate.toLocaleDateString('pt-BR');
+    }
+  }
+  return start.toLocaleDateString('pt-BR');
+}
+
 function normalizeMasterFinance(raw) {
   if (!raw || typeof raw !== 'object') return { ...INITIAL_MASTER_FINANCE, stockItems: INITIAL_STOCK_ITEMS.map(x => ({ ...x })) };
   const items = Array.isArray(raw.stockItems) && raw.stockItems.length > 0
@@ -711,13 +772,15 @@ export default function App() {
   const [students, setStudents] = useState(() => safeReadStorage('krya_students_v1', []));
   const [professors, setProfessors] = useState(() => safeReadStorage('krya_profs_v1', INITIAL_PROFESSORS));
   const [preRegs, setPreRegs] = useState(() => dedupePreRegs(safeReadStorage('krya_preregs_v1', [])));
-  const [schedules, setSchedules] = useState(() => safeReadStorage('krya_schedules_v1', INITIAL_SCHEDULES));
+  const [schedules, setSchedules] = useState(() => sortSchedulesChronologically(safeReadStorage('krya_schedules_v1', INITIAL_SCHEDULES)));
   const [config, setConfig] = useState(() => normalizeConfig(safeReadStorage('krya_config_v1', INITIAL_CONFIG)));
   const [masterFinance, setMasterFinance] = useState(() => normalizeMasterFinance(safeReadStorage('krya_finances_stock_v1', INITIAL_MASTER_FINANCE)));
   const [auditLogs, setAuditLogs] = useState(() => {
     const saved = safeReadStorage('krya_audit_logs_v1', []);
     return Array.isArray(saved) ? saved : [];
   });
+
+  const orderedSchedules = useMemo(() => sortSchedulesChronologically(schedules), [schedules]);
 
   const studentsRef = useRef(students); studentsRef.current = students;
   const professorsRef = useRef(professors); professorsRef.current = professors;
@@ -743,7 +806,7 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [financeFilter, setFinanceFilter] = useState('todos');
 
-  const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
+  const [studentSelectedScheduleId, setStudentSelectedScheduleId] = useState(() => sortSchedulesChronologically(INITIAL_SCHEDULES)[0]?.id || '');
   const [studentTab, setStudentTab] = useState('inicio');
   const [teamCategoryFilter, setTeamCategoryFilter] = useState('todos');
   const [teamSearch, setTeamSearch] = useState('');
@@ -755,7 +818,7 @@ export default function App() {
   const [referralInviteLink, setReferralInviteLink] = useState('');
   const [copiedReferralLink, setCopiedReferralLink] = useState(false);
 
-  const [staffActiveScheduleId, setStaffActiveScheduleId] = useState(() => INITIAL_SCHEDULES[0]?.id || '');
+  const [staffActiveScheduleId, setStaffActiveScheduleId] = useState(() => sortSchedulesChronologically(INITIAL_SCHEDULES)[0]?.id || '');
   const [profTab, setProfTab] = useState('chamada');
   const [promotedPanelMode, setPromotedPanelMode] = useState('student');
   const [adminView, setAdminView] = useState('menu');
@@ -887,6 +950,15 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (orderedSchedules.length > 0 && !orderedSchedules.some(sc => sc.id === studentSelectedScheduleId)) {
+      setStudentSelectedScheduleId(orderedSchedules[0].id);
+    }
+    if (orderedSchedules.length > 0 && !orderedSchedules.some(sc => sc.id === staffActiveScheduleId)) {
+      setStaffActiveScheduleId(orderedSchedules[0].id);
+    }
+  }, [orderedSchedules, studentSelectedScheduleId, staffActiveScheduleId]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPrompt = (e) => { e.preventDefault(); setDeferredInstallPrompt(e); };
     const onInstalled = () => { setIsAppInstalled(true); setDeferredInstallPrompt(null); setShowInstallModal(false); };
@@ -945,7 +1017,7 @@ export default function App() {
   useEffect(() => { safeWriteStorage('krya_students_v1', students); }, [students]);
   useEffect(() => { safeWriteStorage('krya_profs_v1', professors); }, [professors]);
   useEffect(() => { safeWriteStorage('krya_preregs_v1', preRegs); }, [preRegs]);
-  useEffect(() => { safeWriteStorage('krya_schedules_v1', schedules); }, [schedules]);
+  useEffect(() => { safeWriteStorage('krya_schedules_v1', orderedSchedules); }, [orderedSchedules]);
   useEffect(() => { safeWriteStorage('krya_config_v1', config); }, [config]);
   useEffect(() => { safeWriteStorage('krya_finances_stock_v1', masterFinance); }, [masterFinance]);
   useEffect(() => { safeWriteStorage('krya_audit_logs_v1', auditLogs); }, [auditLogs]);
@@ -1009,7 +1081,7 @@ export default function App() {
   const upcomingBirthdays = useMemo(() => students.map(s => ({ student: s, days: getDaysUntilBirthday(s.birthDate) })).filter(x => x.days !== null && x.days >= 1 && x.days <= 7).sort((a, b) => a.days - b.days), [students]);
   const allPendingCheckinStudents = useMemo(() => students.filter(s => Boolean(s.pendingCheckin?.scheduleId)), [students]);
   const pendingTeacherCheckinProfs = useMemo(() => professors.filter(p => Boolean(p.pendingTeacherCheckin?.scheduleId)), [professors]);
-  const activeStaffSchedule = useMemo(() => schedules.find(sc => sc.id === staffActiveScheduleId) || schedules[0] || null, [schedules, staffActiveScheduleId]);
+  const activeStaffSchedule = useMemo(() => orderedSchedules.find(sc => sc.id === staffActiveScheduleId) || orderedSchedules[0] || null, [orderedSchedules, staffActiveScheduleId]);
 
   const teamMembers = useMemo(() => {
     const activeStudents = [...students].filter(s => s.status !== 'Inativo').sort(compareByGraduationDesc);
@@ -1037,7 +1109,7 @@ export default function App() {
         if (prRes.data?.length) {
           const allPr = prRes.data.map(extractRecord).filter(Boolean);
           const schedRecord = allPr.find(x => x.id === SCHEDULES_CLOUD_ID);
-          if (schedRecord?.schedules) setSchedules(schedRecord.schedules);
+          if (schedRecord?.schedules) setSchedules(sortSchedulesChronologically(schedRecord.schedules));
           const cfgRecord = allPr.find(x => x.id === CONFIG_CLOUD_ID);
           if (cfgRecord?.config) setConfig(normalizeConfig(cfgRecord.config));
           const finRecord = allPr.find(x => x.id === FINANCES_STOCK_CLOUD_ID);
@@ -1084,7 +1156,7 @@ export default function App() {
             return;
           }
           const rec = extractRecord(payload.new);
-          if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) { setSchedules(rec.schedules); return; }
+          if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) { setSchedules(sortSchedulesChronologically(rec.schedules)); return; }
           if (rec?.id === CONFIG_CLOUD_ID && rec.config) { setConfig(normalizeConfig(rec.config)); return; }
           if (rec?.id === FINANCES_STOCK_CLOUD_ID && rec.masterFinance) { setMasterFinance(normalizeMasterFinance(rec.masterFinance)); return; }
           if (rec?.id === AUDIT_LOGS_CLOUD_ID && Array.isArray(rec.logs)) { setAuditLogs(rec.logs); return; }
@@ -1153,10 +1225,11 @@ export default function App() {
   };
 
   const saveSchedules = async (nextSchedules, logDescription = '') => {
-    setSchedules(nextSchedules);
-    safeWriteStorage('krya_schedules_v1', nextSchedules);
+    const sorted = sortSchedulesChronologically(nextSchedules);
+    setSchedules(sorted);
+    safeWriteStorage('krya_schedules_v1', sorted);
     if (supabase) {
-      const payload = { id: SCHEDULES_CLOUD_ID, isSystemConfig: true, schedules: nextSchedules };
+      const payload = { id: SCHEDULES_CLOUD_ID, isSystemConfig: true, schedules: sorted };
       const { error } = await supabase.from('krya_professors').upsert({ id: SCHEDULES_CLOUD_ID, data: payload });
       if (error) await supabase.from('krya_professors').upsert(payload);
     }
@@ -1189,8 +1262,6 @@ export default function App() {
       const existing = studentsRef.current.find(x => x.id === st.id);
       let mergedStudent = buildMergedStudent(existing, st);
 
-      // Se a mensalidade do aluno foi quitada ('Em dia') e ele tinha desconto de indicação pendente para a próxima cobrança,
-      // consome o desconto agora para que a próxima mensalidade volte ao valor normal.
       if (mergedStudent.paymentStatus === 'Em dia' && mergedStudent.referralDiscountPending && !mergedStudent.referralDiscountUsed) {
         mergedStudent = {
           ...mergedStudent,
@@ -1203,7 +1274,6 @@ export default function App() {
         ? studentsRef.current.map(x => x.id === mergedStudent.id ? mergedStudent : x)
         : [...studentsRef.current, mergedStudent];
 
-      // Quando o amigo indicado tem o pagamento aprovado ('Em dia'), concede 5% de desconto na próxima mensalidade do indicador (apenas uma vez por indicação)
       const becamePaidNow = mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia';
       const refCode = (mergedStudent.referredByCode || '').trim().toUpperCase();
       if (becamePaidNow && refCode && !mergedStudent.referralRewardGranted) {
@@ -2361,8 +2431,8 @@ export default function App() {
     const remainingClasses = targetClasses > 0 ? Math.max(0, targetClasses - st.classesInCurrentDegree) : 0;
     const progressPct = targetClasses > 0 ? Math.min(100, Math.round((st.classesInCurrentDegree / targetClasses) * 100)) : 100;
     const beltName = isAdultBelt ? (ADULT_BELTS.find(b => b.id === st.beltId)?.name || 'Branca') : (KIDS_BELTS.find(b => b.id === st.beltId)?.name || 'Branca');
-    const selectedSched = schedules.find(sc => sc.id === studentSelectedScheduleId) || schedules[0];
-    const todayDateLabel = getTodayDatePtBr();
+    const selectedSched = orderedSchedules.find(sc => sc.id === studentSelectedScheduleId) || orderedSchedules[0];
+    const selectedSchedDateLabel = selectedSched ? getScheduleOccurrenceDateLabel(selectedSched) : getTodayDatePtBr();
     const allAttendance = Array.isArray(st.attendanceHistory) ? st.attendanceHistory : [];
     const recentAttendance = allAttendance.slice(0, 3);
     const familyPlan = st.familyRole === 'titular' ? getFamilyPlanById(st.familyPlanId) : null;
@@ -2372,6 +2442,82 @@ export default function App() {
     const oneTimeDiscountPreview = calculateOneTimeReferralDiscount(st.fee || (isAdultBelt ? config.adultFee : config.kidsFee));
     const referralsList = Array.isArray(st.referralsSent) ? st.referralsSent : [];
 
+    const renderStudentScheduleSelector = () => (
+      <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-black text-white flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-400" /> Presença no Tatame</h3>
+            <p className="text-[11px] text-slate-400">Open Mat apenas Sex, Sáb e Dom • Horários do mais cedo ao mais tarde</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }}
+            className="text-xs font-bold bg-slate-950 border border-slate-800 hover:border-amber-500/50 px-2.5 py-1.5 rounded-xl text-emerald-400 flex items-center gap-1"
+          >
+            <History className="w-3.5 h-3.5" /> Histórico ({allAttendance.length})
+          </button>
+        </div>
+
+        {st.pendingCheckin ? (
+          <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-3.5 space-y-1.5 text-center">
+            <div className="text-emerald-400 font-black text-sm">Presença Enviada!</div>
+            <p className="text-xs text-slate-200">Data e aula: <strong className="text-amber-300">{st.pendingCheckin.date} • {st.pendingCheckin.label}</strong></p>
+            <button type="button" onClick={() => saveStudent({ ...st, pendingCheckin: null })} className="text-xs text-red-300 underline">Trocar horário</button>
+          </div>
+        ) : (
+          <>
+            <div className="space-y-1.5">
+              {orderedSchedules.map(sc => {
+                const occDateLabel = getScheduleOccurrenceDateLabel(sc);
+                return (
+                  <button
+                    type="button" key={sc.id} disabled={fin.isBlocked} onClick={() => setStudentSelectedScheduleId(sc.id)}
+                    className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between ${fin.isBlocked ? 'bg-slate-950/50 border-slate-800/60 opacity-50' : selectedSched?.id === sc.id ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
+                  >
+                    <div>
+                      <div className="font-bold text-xs sm:text-sm">
+                        <span className="text-emerald-400 font-mono mr-1.5">{occDateLabel}</span>
+                        <span className="text-amber-400 font-mono mr-2">{sc.time}</span>
+                        {sc.title}
+                      </div>
+                      <div className="text-[11px] text-slate-400">{sc.tatame} • {sc.days}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              disabled={fin.isBlocked || !selectedSched}
+              onClick={() => {
+                if (!selectedSched) return;
+                const occDate = getScheduleOccurrenceDateLabel(selectedSched);
+                saveStudent({ ...st, pendingCheckin: { scheduleId: selectedSched.id, label: `${selectedSched.time} — ${selectedSched.title} (${selectedSched.tatame})`, date: occDate } });
+                notifyInfoToast(`Presença marcada para ${occDate} às ${selectedSched.time}!`);
+              }}
+              className={`w-full py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 ${fin.isBlocked ? 'bg-red-950/60 text-red-300 border border-red-800/60' : 'bg-amber-500 text-slate-950'}`}
+            >
+              <CheckCircle2 className="w-5 h-5" /> {fin.isBlocked ? 'Presença Bloqueada' : `Marcar Presença (${selectedSchedDateLabel} • ${selectedSched?.time || ''})`}
+            </button>
+          </>
+        )}
+
+        {recentAttendance.length > 0 && (
+          <div className="pt-2 border-t border-slate-800 space-y-1">
+            <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase">
+              <span>Últimos treinos (data e horário)</span>
+              <button type="button" onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }} className="text-amber-400 underline">Ver histórico completo</button>
+            </div>
+            {recentAttendance.map(att => (
+              <div key={att.id} className="text-[11px] text-slate-300 flex justify-between gap-2">
+                <span className="truncate">{att.label}</span>
+                <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+
     return (
       <div className="min-h-screen bg-zinc-950 text-slate-100 pb-24">
         {/* CABEÇALHO MODERNO COM BOTÃO DE QR CODE (INDICAÇÃO) E SINO */}
@@ -2380,7 +2526,7 @@ export default function App() {
             <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl object-contain bg-black border border-amber-500/40 p-0.5 shrink-0" />
             <div className="min-w-0">
               <div className="font-black text-sm text-white truncate">KRYA BJJ</div>
-              <div className="text-[10px] text-amber-400 font-mono truncate">{st.code} • {todayDateLabel}</div>
+              <div className="text-[10px] text-amber-400 font-mono truncate">{st.code} • {getTodayDatePtBr()}</div>
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -2573,66 +2719,10 @@ export default function App() {
             </div>
           )}
 
-          {studentTab === 'tatame' && (
-            <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-black text-white flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-400" /> Marcar Presença</h2>
-                  <p className="text-[11px] text-slate-400">Data: <strong className="text-amber-300 font-mono">{todayDateLabel}</strong></p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }}
-                  className="text-xs font-bold bg-slate-950 border border-slate-800 hover:border-amber-500/50 px-2.5 py-1.5 rounded-xl text-emerald-400 flex items-center gap-1"
-                >
-                  <History className="w-3.5 h-3.5" /> Histórico ({allAttendance.length})
-                </button>
-              </div>
-
-              {st.pendingCheckin ? (
-                <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-4 space-y-2 text-center">
-                  <div className="text-emerald-400 font-black text-sm">Presença Enviada!</div>
-                  <p className="text-xs text-slate-200">Data e aula: <strong className="text-amber-300">{st.pendingCheckin.date || todayDateLabel} • {st.pendingCheckin.label}</strong></p>
-                  <button type="button" onClick={() => saveStudent({ ...st, pendingCheckin: null })} className="text-xs text-red-300 underline">Trocar horário</button>
-                </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    {schedules.map(sc => (
-                      <button
-                        type="button" key={sc.id} disabled={fin.isBlocked} onClick={() => setStudentSelectedScheduleId(sc.id)}
-                        className={`w-full p-3 rounded-2xl border text-left flex items-center justify-between ${fin.isBlocked ? 'bg-slate-950/50 border-slate-800/60 opacity-50' : selectedSched?.id === sc.id ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
-                      >
-                        <div>
-                          <div className="font-bold text-sm">
-                            <span className="text-emerald-400 font-mono mr-1.5">{todayDateLabel}</span>
-                            <span className="text-amber-400 font-mono mr-2">{sc.time}</span>
-                            {sc.title}
-                          </div>
-                          <div className="text-[11px] text-slate-400">{sc.tatame} • {sc.days}</div>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                  <button
-                    disabled={fin.isBlocked || !selectedSched}
-                    onClick={() => {
-                      if (!selectedSched) return;
-                      saveStudent({ ...st, pendingCheckin: { scheduleId: selectedSched.id, label: `${selectedSched.time} — ${selectedSched.title} (${selectedSched.tatame})`, date: todayDateLabel } });
-                      notifyInfoToast(`Presença marcada para ${todayDateLabel} às ${selectedSched.time}!`);
-                    }}
-                    className={`w-full py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 ${fin.isBlocked ? 'bg-red-950/60 text-red-300 border border-red-800/60' : 'bg-amber-500 text-slate-950'}`}
-                  >
-                    <CheckCircle2 className="w-5 h-5" /> {fin.isBlocked ? 'Presença Bloqueada' : `Marcar Presença (${todayDateLabel} • ${selectedSched?.time || ''})`}
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          {studentTab === 'tatame' && renderStudentScheduleSelector()}
 
           {studentTab === 'inicio' && (
             <>
-              {/* CARTÃO DE FAIXA E EVOLUÇÃO */}
               <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
@@ -2665,78 +2755,8 @@ export default function App() {
                 </div>
               </div>
 
-              {/* BLOCO DE MARCAR PRESENÇA COM DATA E HORÁRIO + HISTÓRICO */}
-              <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-black text-white flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-400" /> Presença no Tatame</h3>
-                    <p className="text-[11px] text-slate-400">Data de hoje: <strong className="text-amber-300 font-mono">{todayDateLabel}</strong></p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }}
-                    className="text-xs font-bold bg-slate-950 border border-slate-800 hover:border-amber-500/50 px-2.5 py-1.5 rounded-xl text-emerald-400 flex items-center gap-1"
-                  >
-                    <History className="w-3.5 h-3.5" /> Histórico ({allAttendance.length})
-                  </button>
-                </div>
+              {renderStudentScheduleSelector()}
 
-                {st.pendingCheckin ? (
-                  <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-3.5 space-y-1.5 text-center">
-                    <div className="text-emerald-400 font-black text-sm">Presença Enviada!</div>
-                    <p className="text-xs text-slate-200">Data e aula: <strong className="text-amber-300">{st.pendingCheckin.date || todayDateLabel} • {st.pendingCheckin.label}</strong></p>
-                    <button type="button" onClick={() => saveStudent({ ...st, pendingCheckin: null })} className="text-xs text-red-300 underline">Trocar horário</button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="space-y-1.5">
-                      {schedules.map(sc => (
-                        <button
-                          type="button" key={sc.id} disabled={fin.isBlocked} onClick={() => setStudentSelectedScheduleId(sc.id)}
-                          className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between ${fin.isBlocked ? 'bg-slate-950/50 border-slate-800/60 opacity-50' : selectedSched?.id === sc.id ? 'bg-amber-500/20 border-amber-400 text-white' : 'bg-slate-950 border-slate-800 text-slate-300'}`}
-                        >
-                          <div>
-                            <div className="font-bold text-xs sm:text-sm">
-                              <span className="text-emerald-400 font-mono mr-1.5">{todayDateLabel}</span>
-                              <span className="text-amber-400 font-mono mr-2">{sc.time}</span>
-                              {sc.title}
-                            </div>
-                            <div className="text-[11px] text-slate-400">{sc.tatame} • {sc.days}</div>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      disabled={fin.isBlocked || !selectedSched}
-                      onClick={() => {
-                        if (!selectedSched) return;
-                        saveStudent({ ...st, pendingCheckin: { scheduleId: selectedSched.id, label: `${selectedSched.time} — ${selectedSched.title} (${selectedSched.tatame})`, date: todayDateLabel } });
-                        notifyInfoToast(`Presença marcada para ${todayDateLabel} às ${selectedSched.time}!`);
-                      }}
-                      className={`w-full py-3.5 rounded-2xl font-black text-sm flex items-center justify-center gap-2 ${fin.isBlocked ? 'bg-red-950/60 text-red-300 border border-red-800/60' : 'bg-amber-500 text-slate-950'}`}
-                    >
-                      <CheckCircle2 className="w-5 h-5" /> {fin.isBlocked ? 'Presença Bloqueada' : `Marcar Presença (${todayDateLabel} • ${selectedSched?.time || ''})`}
-                    </button>
-                  </>
-                )}
-
-                {recentAttendance.length > 0 && (
-                  <div className="pt-2 border-t border-slate-800 space-y-1">
-                    <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase">
-                      <span>Últimos treinos (data e horário)</span>
-                      <button type="button" onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }} className="text-amber-400 underline">Ver histórico completo</button>
-                    </div>
-                    {recentAttendance.map(att => (
-                      <div key={att.id} className="text-[11px] text-slate-300 flex justify-between gap-2">
-                        <span className="truncate">{att.label}</span>
-                        <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* BLOCO FINANCEIRO & PLANO FAMILIAR */}
               <div className={`bg-slate-900 border rounded-3xl p-4 space-y-3 ${fin.paymentStatus === 'Vencido' ? 'border-red-500/50' : 'border-slate-800'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <div>
@@ -2842,7 +2862,7 @@ export default function App() {
                     friendContact: referralFriendContact.trim(),
                     status: 'aguardando_pagamento',
                     discountAmount: oneTimeDiscountPreview,
-                    date: todayDateLabel
+                    date: getTodayDatePtBr()
                   };
                   await saveStudent({ ...st, referralsSent: [newRef, ...referralsList] });
                   setReferralFriendName('');
@@ -3058,7 +3078,7 @@ export default function App() {
               {renderBirthdayBanner(false)}
               <div className="bg-slate-900 border-2 border-amber-500/60 rounded-3xl p-4 space-y-3">
                 <select value={activeStaffSchedule?.id || ''} onChange={(e) => setStaffActiveScheduleId(e.target.value)} className="w-full bg-slate-950 border-2 border-amber-500/50 rounded-2xl px-4 py-3 text-sm font-black text-white">
-                  {schedules.map(sc => <option key={sc.id} value={sc.id}>{sc.time} — {sc.title} ({sc.tatame})</option>)}
+                  {orderedSchedules.map(sc => <option key={sc.id} value={sc.id}>{sc.time} — {sc.title} ({sc.tatame})</option>)}
                 </select>
                 {currentProfessor && !hasPendingMyCheckin && (
                   <button
@@ -3533,7 +3553,7 @@ export default function App() {
             ))}
 
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2">
-              {schedules.map(sc => (
+              {orderedSchedules.map(sc => (
                 <div key={sc.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3 rounded-xl">
                   <div><div className="font-bold text-sm"><span className="text-amber-400 font-mono mr-2">{sc.time}</span>{sc.title}</div><div className="text-xs text-slate-400">{sc.tatame} • {sc.days}</div></div>
                   <div className="flex gap-1.5">
