@@ -324,21 +324,6 @@ function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
   return { amount: Math.max(1, Math.round((baseFee * diffDays) / 30)), days: diffDays, isProportional: true, nextDueDateStr: nextDue.toLocaleDateString('pt-BR') };
 }
 
-function parseIsoDateLocal(dateStr) {
-  if (!dateStr || !String(dateStr).includes('-')) return null;
-  const parts = String(dateStr).split('-').map(Number);
-  return parts.length < 3 || parts.some(Number.isNaN) ? null : new Date(parts[0], parts[1] - 1, parts[2]);
-}
-
-function calculateCreditFromPayment(monthlyFee, dueDay, paidDateStr, paidAmountOverride = null) {
-  const baseFee = Number(monthlyFee || 0);
-  const paidDate = parseIsoDateLocal(paidDateStr);
-  if (!paidDate || baseFee <= 0) return { valid: false, days: 0, proportionalAmount: 0, creditAmount: 0, nextDueDateStr: '', paidAmount: Number(paidAmountOverride ?? baseFee) || 0 };
-  const paidAmount = paidAmountOverride !== null && paidAmountOverride !== undefined && paidAmountOverride !== '' ? Math.max(0, Number(paidAmountOverride) || 0) : baseFee;
-  const prop = calculateProportionalFee(baseFee, dueDay, paidDate);
-  return { valid: true, days: prop.days, proportionalAmount: prop.amount, creditAmount: Math.max(0, paidAmount - prop.amount), nextDueDateStr: prop.nextDueDateStr, paidAmount };
-}
-
 function getDaysUntilBirthday(birthDateStr) {
   if (!birthDateStr || !birthDateStr.includes('-')) return null;
   const parts = birthDateStr.split('-');
@@ -664,6 +649,7 @@ export default function App() {
   const auditLogsRef = useRef(auditLogs); auditLogsRef.current = auditLogs;
   const auditQueueRef = useRef(Promise.resolve());
   const studentSaveQueueRef = useRef(Promise.resolve());
+  const ignoreNextPopStateRef = useRef(false);
 
   const [role, setRole] = useState(() => {
     if (initialUrlPreReg) return 'complete_prereg';
@@ -793,6 +779,24 @@ export default function App() {
   const notifySyncError = (msg) => { setSyncAlert(msg); setTimeout(() => setSyncAlert(prev => prev === msg ? '' : prev), 5000); };
   const notifyInfoToast = (msg) => { setToastMessage(msg); setTimeout(() => setToastMessage(prev => prev === msg ? '' : prev), 3500); };
 
+  const pushNavState = (navPayload) => {
+    try {
+      if (typeof window !== 'undefined' && window.history?.pushState) {
+        window.history.pushState({ kryaNav: true, ...navPayload }, '');
+      }
+    } catch {}
+  };
+
+  const popHistoryEntryIfNeeded = () => {
+    try {
+      if (typeof window !== 'undefined' && window.history?.state?.kryaNav && window.history?.back) {
+        ignoreNextPopStateRef.current = true;
+        window.history.back();
+        setTimeout(() => { ignoreNextPopStateRef.current = false; }, 120);
+      }
+    } catch {}
+  };
+
   const copyWithFeedback = async (text, successMsg, onSuccessState) => {
     if (!text) return;
     try {
@@ -818,13 +822,52 @@ export default function App() {
     return () => { window.removeEventListener('beforeinstallprompt', onPrompt); window.removeEventListener('appinstalled', onInstalled); };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      if (ignoreNextPopStateRef.current) {
+        ignoreNextPopStateRef.current = false;
+        return;
+      }
+      if (editingStudent) { setEditingStudent(null); setConfirmDelete(false); return; }
+      if (editingProf) { setEditingProf(null); setConfirmDelete(false); return; }
+      if (editingPreReg) { setEditingPreReg(null); setConfirmDelete(false); return; }
+      if (editingSchedule) { setEditingSchedule(null); return; }
+      if (showPreRegModal) { setShowPreRegModal(false); return; }
+      if (showPixModal) { setShowPixModal(false); return; }
+      if (showPassModal) { setShowPassModal(false); return; }
+      if (showFamilyReqModal) { setShowFamilyReqModal(false); return; }
+      if (showProfProfileModal) { setShowProfProfileModal(false); return; }
+      if (showInstallModal) { setShowInstallModal(false); return; }
+      if (manualPayStudent) { setManualPayStudent(null); return; }
+      if (feeEditStudent) { setFeeEditStudent(null); return; }
+      if (creditModalStudent) { setCreditModalStudent(null); return; }
+
+      if (adminView !== 'menu') { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); return; }
+      if (selectedFolder) { setSelectedFolder(null); setSearch(''); return; }
+      if (studentTab !== 'meu_perfil') { setStudentTab('meu_perfil'); return; }
+      if (profTab !== 'chamada') { setProfTab('chamada'); return; }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [
+    editingStudent, editingProf, editingPreReg, editingSchedule,
+    showPreRegModal, showPixModal, showPassModal, showFamilyReqModal,
+    showProfProfileModal, showInstallModal, manualPayStudent, feeEditStudent, creditModalStudent,
+    adminView, selectedFolder, studentTab, profTab
+  ]);
+
   const handleInstallClick = async () => {
     if (deferredInstallPrompt) {
       deferredInstallPrompt.prompt();
       const { outcome } = await deferredInstallPrompt.userChoice;
       if (outcome === 'accepted') setIsAppInstalled(true);
       setDeferredInstallPrompt(null);
-    } else setShowInstallModal(true);
+    } else {
+      pushNavState({ modal: 'install' });
+      setShowInstallModal(true);
+    }
   };
 
   useEffect(() => { safeWriteStorage('krya_students_v1', students); }, [students]);
@@ -1133,6 +1176,7 @@ export default function App() {
 
   const openAdminStudentFicha = (targetStudent) => {
     const eff = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
+    pushNavState({ modal: 'student', id: targetStudent.id });
     setEditingStudent({ ...targetStudent, paymentStatus: eff.paymentStatus });
     setConfirmDelete(false);
   };
@@ -1325,7 +1369,7 @@ export default function App() {
       <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Download className="w-4 h-4" /> Instalar App Krya BJJ</h3>
-          <button type="button" onClick={() => setShowInstallModal(false)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={() => { setShowInstallModal(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
         {isIOS ? (
           <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-200">
@@ -1339,7 +1383,7 @@ export default function App() {
             <li>Toque em <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</li>
           </ol>
         )}
-        <button type="button" onClick={() => setShowInstallModal(false)} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Entendi</button>
+        <button type="button" onClick={() => { setShowInstallModal(false); popHistoryEntryIfNeeded(); }} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Entendi</button>
       </div>
     </div>
   );
@@ -1447,7 +1491,7 @@ export default function App() {
             <input type="text" required placeholder="Telefone / WhatsApp" value={newPrePhone} onChange={(e) => setNewPrePhone(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />
             <input type="email" required placeholder="E-mail" value={newPreEmail} onChange={(e) => setNewPreEmail(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />
             <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => setShowPreRegModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => { setShowPreRegModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Gerar Link</button>
             </div>
           </form>
@@ -1461,13 +1505,13 @@ export default function App() {
               e.preventDefault();
               await savePreReg({ ...editingPreReg });
               await recordAuditLog('PRE_CADASTRO', `${actorName} editou o pré-cadastro de ${editingPreReg.name} (${editingPreReg.token})`);
-              setEditingPreReg(null); setConfirmDelete(false);
+              setEditingPreReg(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400">Ficha de Pré-Cadastro</h3>
-              <button type="button" onClick={() => { setEditingPreReg(null); setConfirmDelete(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setEditingPreReg(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-2.5 text-xs">
               <input type="text" required value={editingPreReg.name || ''} onChange={(e) => setEditingPreReg({ ...editingPreReg, name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
@@ -1479,7 +1523,7 @@ export default function App() {
               <button type="button" onClick={() => activateStudentFromPreReg(editingPreReg)} className="w-full py-2.5 rounded-xl bg-slate-800 text-emerald-300 font-bold text-xs">Ativar Ficha Direto Aqui</button>
               <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Salvar Alterações</button>
               {canDeletePreReg && (
-                <button type="button" onClick={async () => { await deletePreReg(editingPreReg.token); setEditingPreReg(null); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir Pré-Cadastro</button>
+                <button type="button" onClick={async () => { await deletePreReg(editingPreReg.token); setEditingPreReg(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir Pré-Cadastro</button>
               )}
             </div>
           </form>
@@ -1513,14 +1557,14 @@ export default function App() {
                 },
                 { type: beltChanged ? 'TROCA_FAIXA' : 'EDICAO_ALUNO', description: `atualizou a ficha do aluno ${editingStudent.name} (${editingStudent.code})` }
               );
-              setEditingStudent(null); setConfirmDelete(false);
+              setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
               notifyInfoToast(`Ficha de ${editingStudent.name} salva!`);
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Settings className="w-4 h-4" /> Ficha Cadastral do Aluno</h3>
-              <button type="button" onClick={() => { setEditingStudent(null); setConfirmDelete(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
 
             {isMaster && (
@@ -1676,7 +1720,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     const targetId = editingStudent.id;
-                    setEditingStudent(null); setConfirmDelete(false);
+                    setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
                     setLoggedStudentId(targetId); setPromotedPanelMode('student'); setStudentTab('meu_perfil'); setRole('student');
                   }}
                   className="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1"
@@ -1696,7 +1740,7 @@ export default function App() {
                   <p className="text-xs text-red-200 font-semibold">Confirmar exclusão de <strong>{editingStudent.name}</strong>?</p>
                   <div className="flex gap-2">
                     <button type="button" onClick={() => setConfirmDelete(false)} className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold">Cancelar</button>
-                    <button type="button" onClick={async () => { await deleteStudent(editingStudent.id); setEditingStudent(null); setConfirmDelete(false); }} className="flex-1 py-2 rounded-lg bg-red-600 text-white text-xs font-bold">Sim, Excluir</button>
+                    <button type="button" onClick={async () => { await deleteStudent(editingStudent.id); setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-lg bg-red-600 text-white text-xs font-bold">Sim, Excluir</button>
                   </div>
                 </div>
               ))}
@@ -1723,7 +1767,7 @@ export default function App() {
                         { ...manualPayStudent, paymentStatus: 'Em dia', paidCompetence: currentCompetence, lastPaidDate: new Date().toISOString().slice(0, 10), creditBalance: nextCredit, status: 'Ativo', lastPaymentMethod: method, pendingPaymentMethod: '' },
                         { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00` }
                       );
-                      setManualPayStudent(null);
+                      setManualPayStudent(null); popHistoryEntryIfNeeded();
                     }}
                     className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
                   >
@@ -1732,7 +1776,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
+              <button onClick={() => { setManualPayStudent(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
             </div>
           </div>
         );
@@ -2041,11 +2085,11 @@ export default function App() {
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {st.isPromotedAdmin && (
-              <button type="button" onClick={() => { setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('admin'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
+              <button type="button" onClick={() => { pushNavState({ adminView: 'menu' }); setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('admin'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
                 <RefreshCw className="w-3.5 h-3.5" /> Painel Admin
               </button>
             )}
-            <button onClick={() => { setNewStudentPass(''); setShowPassModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg">
+            <button onClick={() => { pushNavState({ modal: 'pass' }); setNewStudentPass(''); setShowPassModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg">
               <KeyRound className="w-3.5 h-3.5 text-amber-400" /> Senha
             </button>
             <button onClick={handleLogout} className="flex items-center gap-1 text-xs bg-slate-800 text-slate-300 px-2.5 py-1.5 rounded-lg">
@@ -2058,10 +2102,24 @@ export default function App() {
           {renderFeedbackBanners()}
 
           <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
-            <button type="button" onClick={() => setStudentTab('meu_perfil')} className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'meu_perfil' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (studentTab !== 'meu_perfil') popHistoryEntryIfNeeded();
+                setStudentTab('meu_perfil');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'meu_perfil' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
+            >
               <CheckCircle2 className="w-4 h-4" /> Meu Perfil
             </button>
-            <button type="button" onClick={() => setStudentTab('equipe')} className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'equipe' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}>
+            <button
+              type="button"
+              onClick={() => {
+                if (studentTab !== 'equipe') pushNavState({ studentTab: 'equipe' });
+                setStudentTab('equipe');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'equipe' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
+            >
               <Users className="w-4 h-4" /> Equipe / Colegas ({students.filter(s => s.status !== 'Inativo').length})
             </button>
           </div>
@@ -2254,7 +2312,7 @@ export default function App() {
 
                 {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status !== 'pending' && (
                   <button
-                    onClick={() => { setCopiedPix(false); setPayModalStep('choose'); setShowPixModal(true); }}
+                    onClick={() => { pushNavState({ modal: 'pix' }); setCopiedPix(false); setPayModalStep('choose'); setShowPixModal(true); }}
                     className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-lg ${fin.paymentStatus === 'Vencido' ? 'bg-red-500 hover:bg-red-400 text-white' : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}`}
                   >
                     <DollarSign className="w-4 h-4" /> Pagar Mensalidade (R$ {fin.chargeAmount},00)
@@ -2262,7 +2320,7 @@ export default function App() {
                 )}
 
                 {(!st.familyRole || st.familyRole === 'individual') && st.familyRequest?.status !== 'pending' && (
-                  <button onClick={() => { setReqFamilyPlanId('1a_1k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
+                  <button onClick={() => { pushNavState({ modal: 'family' }); setReqFamilyPlanId('1a_1k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
                 )}
               </div>
             </>
@@ -2271,14 +2329,14 @@ export default function App() {
 
         {showFamilyReqModal && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }); setShowFamilyReqModal(false); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }); setShowFamilyReqModal(false); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
               <select value={reqFamilyPlanId} onChange={(e) => setReqFamilyPlanId(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
                 {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
               </select>
               <input type="text" required placeholder="Nomes dos familiares" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
-                <button type="button" onClick={() => setShowFamilyReqModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button type="button" onClick={() => { setShowFamilyReqModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Enviar</button>
               </div>
             </form>
@@ -2290,7 +2348,7 @@ export default function App() {
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-center">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base text-white">{payModalStep === 'choose' ? 'Escolha como pagar' : 'Pagamento Pix • Krya BJJ'}</h3>
-                <button onClick={() => setShowPixModal(false)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+                <button onClick={() => { setShowPixModal(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
                 <div className="text-slate-400">Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong></div>
@@ -2311,7 +2369,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       saveStudent({ ...st, paymentStatus: 'Aguardando aprovação', pendingPaymentMethod: 'Dinheiro' }, { type: 'PAGAMENTO_DINHEIRO', description: `informou pagamento em Dinheiro (${st.name} • ${st.code})` });
-                      setShowPixModal(false);
+                      setShowPixModal(false); popHistoryEntryIfNeeded();
                       notifyInfoToast('Solicitação em Dinheiro enviada para autorização.');
                     }}
                     className="w-full p-3.5 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-500/50 flex items-center justify-between"
@@ -2339,8 +2397,8 @@ export default function App() {
               <h3 className="font-bold text-base">Alterar Minha Senha</h3>
               <input type="text" placeholder="Nova senha (mín. 4)" value={newStudentPass} onChange={(e) => setNewStudentPass(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
-                <button onClick={() => setShowPassModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
-                <button onClick={() => { if (isValidPasswordInput(newStudentPass)) { saveStudent({ ...st, password: newStudentPass.trim() }); setShowPassModal(false); } else notifySyncError('Mínimo 4 caracteres.'); }} className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
+                <button onClick={() => { setShowPassModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button onClick={() => { if (isValidPasswordInput(newStudentPass)) { saveStudent({ ...st, password: newStudentPass.trim() }); setShowPassModal(false); popHistoryEntryIfNeeded(); } else notifySyncError('Mínimo 4 caracteres.'); }} className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
               </div>
             </div>
           </div>
@@ -2369,7 +2427,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-1.5">
             {currentProfessor && (
-              <button type="button" onClick={() => { setProfProfileName(currentProfessor.name || ''); setProfProfileBirthDate(currentProfessor.birthDate || ''); setProfProfilePhoto(currentProfessor.photo || ''); setShowProfProfileModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 text-amber-300 font-bold px-2.5 py-1.5 rounded-lg">
+              <button type="button" onClick={() => { pushNavState({ modal: 'profProfile' }); setProfProfileName(currentProfessor.name || ''); setProfProfileBirthDate(currentProfessor.birthDate || ''); setProfProfilePhoto(currentProfessor.photo || ''); setShowProfProfileModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 text-amber-300 font-bold px-2.5 py-1.5 rounded-lg">
                 <Settings className="w-3.5 h-3.5" /> Meu Perfil
               </button>
             )}
@@ -2381,8 +2439,26 @@ export default function App() {
           {renderFeedbackBanners()}
 
           <div className="grid grid-cols-2 gap-2">
-            <button type="button" onClick={() => setProfTab('chamada')} className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'chamada' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}>Presenças ({todayStudentsForSchedule.length})</button>
-            <button type="button" onClick={() => setProfTab('repasse')} className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'repasse' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}>Aulas & Repasse (R$ {myStats.currentEarned},00)</button>
+            <button
+              type="button"
+              onClick={() => {
+                if (profTab !== 'chamada') popHistoryEntryIfNeeded();
+                setProfTab('chamada');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'chamada' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}
+            >
+              Presenças ({todayStudentsForSchedule.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (profTab !== 'repasse') pushNavState({ profTab: 'repasse' });
+                setProfTab('repasse');
+              }}
+              className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'repasse' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}
+            >
+              Aulas & Repasse (R$ {myStats.currentEarned},00)
+            </button>
           </div>
 
           {profTab === 'repasse' ? (
@@ -2464,13 +2540,13 @@ export default function App() {
 
         {showProfProfileModal && currentProfessor && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...currentProfessor, name: profProfileName.trim(), birthDate: profProfileBirthDate, photo: profProfilePhoto }); setShowProfProfileModal(false); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...currentProfessor, name: profProfileName.trim(), birthDate: profProfileBirthDate, photo: profProfilePhoto }); setShowProfProfileModal(false); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
               <h3 className="font-bold text-base text-amber-400">Meu Perfil</h3>
               <input type="text" required value={profProfileName} onChange={(e) => setProfProfileName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
               <input type="date" value={profProfileBirthDate} onChange={(e) => setProfProfileBirthDate(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
               <input type="file" accept="image/*" onChange={async (e) => { if (e.target.files?.[0]) setProfProfilePhoto(await compressImage(e.target.files[0], 300, 0.75)); }} className="text-xs text-slate-300" />
               <div className="flex gap-2">
-                <button type="button" onClick={() => setShowProfProfileModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button type="button" onClick={() => { setShowProfProfileModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
               </div>
             </form>
@@ -2533,7 +2609,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
             {isPromotedStudentAdmin && (
-              <button type="button" onClick={() => { setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('student'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
+              <button type="button" onClick={() => { if (adminView !== 'menu') popHistoryEntryIfNeeded(); setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('student'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
                 <RefreshCw className="w-3.5 h-3.5" /> Painel do Aluno
               </button>
             )}
@@ -2572,7 +2648,7 @@ export default function App() {
                 </div>
               ) : (
                 <>
-                  <button type="button" onClick={() => setShowPreRegModal(true)} className="w-full p-4 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-between shadow-lg">
+                  <button type="button" onClick={() => { pushNavState({ modal: 'preReg' }); setShowPreRegModal(true); }} className="w-full p-4 rounded-2xl bg-amber-500 text-slate-950 flex items-center justify-between shadow-lg">
                     <div className="flex items-center gap-3.5 text-left"><UserPlus className="w-6 h-6" /><div><div className="font-black text-base">+ Novo Pré-Cadastro</div><div className="text-xs font-semibold opacity-80">Gerar link de matrícula</div></div></div>
                     <ChevronRight className="w-5 h-5" />
                   </button>
@@ -2587,7 +2663,7 @@ export default function App() {
                   ].map(card => {
                     const IconComp = card.icon;
                     return (
-                      <button key={card.id} type="button" onClick={() => { setAdminView(card.id); setSearch(''); setAdminOnlyPendingFilter(false); }} className="w-full p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left">
+                      <button key={card.id} type="button" onClick={() => { pushNavState({ adminView: card.id }); setAdminView(card.id); setSearch(''); setAdminOnlyPendingFilter(false); }} className="w-full p-4 rounded-2xl bg-slate-900 border border-slate-800 hover:border-amber-500/40 flex items-center justify-between text-left">
                         <div className="flex items-center gap-3.5"><IconComp className="w-6 h-6 text-amber-400" /><div><div className="font-black text-sm text-white">{card.title}</div><div className="text-xs text-slate-400">{card.desc}</div></div></div>
                         <div className="flex items-center gap-2"><span className="px-2.5 py-1 rounded-full bg-slate-950 text-amber-400 text-xs font-black">{card.count}</span><ChevronRight className="w-5 h-5 text-slate-500" /></div>
                       </button>
@@ -2599,7 +2675,7 @@ export default function App() {
           ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                <button type="button" onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                <button type="button" onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); popHistoryEntryIfNeeded(); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
                   <ArrowLeft className="w-4 h-4" /> Voltar ao Menu
                 </button>
                 <div className="font-black text-sm text-white">{activeStudentSection ? activeStudentSection.title : adminView.toUpperCase()}</div>
@@ -2613,7 +2689,7 @@ export default function App() {
                   </div>
                   <div className="flex justify-between pt-2 border-t border-slate-800">
                     <button type="button" onClick={() => copyWithFeedback(buildPreRegLink(pr), 'Link copiado!')} className="px-3 py-1.5 rounded-xl bg-slate-800 text-xs font-semibold">Copiar Link</button>
-                    <button type="button" onClick={() => { setConfirmDelete(false); setEditingPreReg({ ...pr }); }} className="px-3 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-semibold">Editar / Ativar</button>
+                    <button type="button" onClick={() => { pushNavState({ modal: 'editPreReg', token: pr.token }); setConfirmDelete(false); setEditingPreReg({ ...pr }); }} className="px-3 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-semibold">Editar / Ativar</button>
                   </div>
                 </div>
               ))}
@@ -2651,7 +2727,7 @@ export default function App() {
                   <div key={st.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex items-center justify-between gap-2">
                     <div><div className="font-bold text-sm text-white">{st.name}</div><div className="text-xs text-slate-400">R$ {fin.chargeAmount},00 • Venc. dia {st.dueDay} • {fin.paymentStatus}</div></div>
                     {fin.paymentStatus === 'Em dia' ? <span className="text-xs font-bold text-emerald-400">Em dia ✓</span> : (
-                      <button type="button" onClick={() => setManualPayStudent(st)} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
+                      <button type="button" onClick={() => { pushNavState({ modal: 'manualPay', id: st.id }); setManualPayStudent(st); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
                     )}
                   </div>
                 );
@@ -2689,7 +2765,7 @@ export default function App() {
           <div><div className="font-black text-sm">KRYA BJJ</div><div className="text-[10px] text-amber-400 uppercase font-bold">Controle Total • Dono Master</div></div>
         </div>
         <div className="flex items-center gap-2">
-          <button onClick={() => setShowPreRegModal(true)} className="flex items-center gap-1.5 bg-amber-500 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl"><UserPlus className="w-4 h-4" /> Pré-Cadastro</button>
+          <button onClick={() => { pushNavState({ modal: 'preReg' }); setShowPreRegModal(true); }} className="flex items-center gap-1.5 bg-amber-500 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl"><UserPlus className="w-4 h-4" /> Pré-Cadastro</button>
           <button onClick={handleLogout} className="p-2 rounded-xl bg-slate-800 text-slate-300"><LogOut className="w-4 h-4" /></button>
         </div>
       </div>
@@ -2709,7 +2785,14 @@ export default function App() {
             { id: 'historico', label: `Histórico (${auditLogs.length})` },
             { id: 'config', label: 'Configurações' }
           ].map(tab => (
-            <button key={tab.id} onClick={() => { setActiveTab(tab.id); setSelectedFolder(null); setSearch(''); }} className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${activeTab === tab.id ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}`}>
+            <button
+              key={tab.id}
+              onClick={() => {
+                if (selectedFolder) popHistoryEntryIfNeeded();
+                setActiveTab(tab.id); setSelectedFolder(null); setSearch('');
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${activeTab === tab.id ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}`}
+            >
               {tab.label}
             </button>
           ))}
@@ -2720,7 +2803,7 @@ export default function App() {
             {!selectedFolder ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {folderDefinitions.map(folder => (
-                  <button key={folder.id} onClick={() => { setSelectedFolder(folder.id); setSearch(''); }} className="bg-slate-900 border border-slate-800 hover:border-amber-500/40 rounded-2xl p-4 flex items-center justify-between text-left">
+                  <button key={folder.id} onClick={() => { pushNavState({ folder: folder.id }); setSelectedFolder(folder.id); setSearch(''); }} className="bg-slate-900 border border-slate-800 hover:border-amber-500/40 rounded-2xl p-4 flex items-center justify-between text-left">
                     <div className="flex items-center gap-3.5"><Folder className="w-6 h-6 text-amber-400" /><div><div className="font-black text-base text-white">{folder.title}</div><div className="text-xs text-slate-400">{folder.subtitle}</div></div></div>
                     <span className="px-2.5 py-1 rounded-full bg-slate-950 text-xs font-black text-amber-400">{folder.count}</span>
                   </button>
@@ -2729,7 +2812,7 @@ export default function App() {
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                  <button onClick={() => setSelectedFolder(null)} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-950"><ArrowLeft className="w-4 h-4" /> Pastas</button>
+                  <button onClick={() => { setSelectedFolder(null); popHistoryEntryIfNeeded(); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-950"><ArrowLeft className="w-4 h-4" /> Pastas</button>
                   <div className="font-black text-sm text-white">{currentFolderObj?.title}</div>
                 </div>
                 <input type="text" placeholder="Buscar..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
@@ -2738,7 +2821,7 @@ export default function App() {
                   <div className="space-y-4">
                     <div className="grid sm:grid-cols-2 gap-3">
                       {visibleStaff.filter(p => normalizeSearchText(p.name).includes(searchNorm)).map(prof => (
-                        <div key={prof.id} onClick={() => { setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/40">
+                        <div key={prof.id} onClick={() => { pushNavState({ modal: 'prof', id: prof.id }); setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/40">
                           <div>
                             <div className="font-bold text-sm">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
                             <div className="text-xs text-slate-400">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • Login: <span className="font-mono">{prof.login}</span></div>
@@ -2823,7 +2906,7 @@ export default function App() {
                 <div key={sc.id} className="flex items-center justify-between bg-slate-950 border border-slate-800 p-3 rounded-xl">
                   <div><div className="font-bold text-sm"><span className="text-amber-400 font-mono mr-2">{sc.time}</span>{sc.title}</div><div className="text-xs text-slate-400">{sc.tatame} • {sc.days}</div></div>
                   <div className="flex gap-1.5">
-                    <button type="button" onClick={() => setEditingSchedule({ ...sc })} className="p-2 rounded-lg bg-slate-800"><Settings className="w-4 h-4" /></button>
+                    <button type="button" onClick={() => { pushNavState({ modal: 'sched', id: sc.id }); setEditingSchedule({ ...sc }); }} className="p-2 rounded-lg bg-slate-800"><Settings className="w-4 h-4" /></button>
                     <button type="button" onClick={() => saveSchedules(schedules.filter(x => x.id !== sc.id))} className="p-2 rounded-lg bg-slate-800 text-red-400"><Trash2 className="w-4 h-4" /></button>
                   </div>
                 </div>
@@ -2844,7 +2927,7 @@ export default function App() {
             <div><div className="font-bold text-white">{pr.name}</div><div className="text-xs text-slate-400">{pr.phone} • {pr.email}</div></div>
             <div className="flex gap-2">
               <a href={buildPreRegWhatsAppLink(pr)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">WhatsApp</a>
-              <button onClick={() => setEditingPreReg({ ...pr })} className="p-2 rounded-xl bg-slate-800"><Settings className="w-4 h-4" /></button>
+              <button onClick={() => { pushNavState({ modal: 'editPreReg', token: pr.token }); setEditingPreReg({ ...pr }); }} className="p-2 rounded-xl bg-slate-800"><Settings className="w-4 h-4" /></button>
             </div>
           </div>
         ))}
@@ -2874,10 +2957,10 @@ export default function App() {
                     {fin.paymentStatus === 'Em dia' ? (
                       <button onClick={() => saveStudent({ ...st, paymentStatus: 'Pendente', paidCompetence: '', lastPaidDate: '' })} className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 text-xs font-bold">Em dia ✓</button>
                     ) : (
-                      <button onClick={() => setManualPayStudent(st)} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
+                      <button onClick={() => { pushNavState({ modal: 'manualPay', id: st.id }); setManualPayStudent(st); }} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Dar Baixa</button>
                     )}
-                    <button type="button" onClick={() => { setFeeEditStudent(st); setFeeEditValue(String(st.fee ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Valor</button>
-                    <button type="button" onClick={() => { setCreditModalStudent(st); setCreditPaidDate(st.lastPaidDate || ''); setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0)); setCreditBalanceInput(String(st.creditBalance ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-emerald-300 text-xs font-bold">Crédito</button>
+                    <button type="button" onClick={() => { pushNavState({ modal: 'fee', id: st.id }); setFeeEditStudent(st); setFeeEditValue(String(st.fee ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Valor</button>
+                    <button type="button" onClick={() => { pushNavState({ modal: 'credit', id: st.id }); setCreditModalStudent(st); setCreditPaidDate(st.lastPaidDate || ''); setCreditPaidAmount(String(st.lastPaidAmount ?? st.fee ?? 0)); setCreditBalanceInput(String(st.creditBalance ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-emerald-300 text-xs font-bold">Crédito</button>
                   </div>
                 </div>
               );
@@ -2938,8 +3021,8 @@ export default function App() {
 
       {editingProf && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), degrees: Number(editingProf.degrees) || 0, adminPermissions: getNormalizedAdminPermissions(editingProf) }); setEditingProf(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400">Editar Equipe</h3><button type="button" onClick={() => setEditingProf(null)}><X className="w-4 h-4" /></button></div>
+          <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), degrees: Number(editingProf.degrees) || 0, adminPermissions: getNormalizedAdminPermissions(editingProf) }); setEditingProf(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400">Editar Equipe</h3><button type="button" onClick={() => { setEditingProf(null); popHistoryEntryIfNeeded(); }}><X className="w-4 h-4" /></button></div>
             <input type="text" required value={editingProf.name} onChange={(e) => setEditingProf({ ...editingProf, name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-2">
               <input type="text" value={editingProf.login || ''} onChange={(e) => setEditingProf({ ...editingProf, login: e.target.value.toUpperCase() })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" />
@@ -2967,18 +3050,18 @@ export default function App() {
               );
             })()}
             <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Salvar</button>
-            <button type="button" onClick={async () => { await deleteProfessor(editingProf.id); setEditingProf(null); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir</button>
+            <button type="button" onClick={async () => { await deleteProfessor(editingProf.id); setEditingProf(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir</button>
           </form>
         </div>
       )}
 
       {feeEditStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...feeEditStudent, fee: Math.max(0, Number(feeEditValue) || 0) }); setFeeEditStudent(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...feeEditStudent, fee: Math.max(0, Number(feeEditValue) || 0) }); setFeeEditStudent(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
             <h3 className="font-bold text-base text-amber-400">Alterar Mensalidade ({feeEditStudent.name})</h3>
             <input type="number" required value={feeEditValue} onChange={(e) => setFeeEditValue(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => setFeeEditStudent(null)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => { setFeeEditStudent(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
             </div>
           </form>
@@ -2987,13 +3070,13 @@ export default function App() {
 
       {creditModalStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...creditModalStudent, lastPaidDate: creditPaidDate, lastPaidAmount: Number(creditPaidAmount) || 0, creditBalance: Math.max(0, Number(creditBalanceInput) || 0) }); setCreditModalStudent(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 text-xs">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...creditModalStudent, lastPaidDate: creditPaidDate, lastPaidAmount: Number(creditPaidAmount) || 0, creditBalance: Math.max(0, Number(creditBalanceInput) || 0) }); setCreditModalStudent(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 text-xs">
             <h3 className="font-bold text-base text-emerald-400">Crédito ({creditModalStudent.name})</h3>
             <input type="date" value={creditPaidDate} onChange={(e) => setCreditPaidDate(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="number" placeholder="Valor pago (R$)" value={creditPaidAmount} onChange={(e) => setCreditPaidAmount(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="number" placeholder="Saldo de crédito (R$)" value={creditBalanceInput} onChange={(e) => setCreditBalanceInput(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => setCreditModalStudent(null)} className="flex-1 py-2 rounded-xl bg-slate-800 font-bold">Cancelar</button>
+              <button type="button" onClick={() => { setCreditModalStudent(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold">Salvar</button>
             </div>
           </form>
@@ -3002,12 +3085,12 @@ export default function App() {
 
       {editingSchedule && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveSchedules(schedules.map(sc => sc.id === editingSchedule.id ? editingSchedule : sc)); setEditingSchedule(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveSchedules(schedules.map(sc => sc.id === editingSchedule.id ? editingSchedule : sc)); setEditingSchedule(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
             <h3 className="font-bold text-base text-amber-400">Editar Horário</h3>
             <input type="time" value={editingSchedule.time} onChange={(e) => setEditingSchedule({ ...editingSchedule, time: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="text" value={editingSchedule.title} onChange={(e) => setEditingSchedule({ ...editingSchedule, title: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => setEditingSchedule(null)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => { setEditingSchedule(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
             </div>
           </form>
