@@ -193,6 +193,16 @@ function normalizeSearchText(str = '') {
   return String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
+function matchesSearchQuery(person, queryNorm) {
+  if (!queryNorm) return true;
+  return (
+    normalizeSearchText(person?.name).includes(queryNorm) ||
+    normalizeSearchText(person?.code).includes(queryNorm) ||
+    normalizeSearchText(person?.phone).includes(queryNorm) ||
+    normalizeSearchText(person?.beltId).includes(queryNorm)
+  );
+}
+
 function generateUniqueId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -649,7 +659,6 @@ export default function App() {
   const auditLogsRef = useRef(auditLogs); auditLogsRef.current = auditLogs;
   const auditQueueRef = useRef(Promise.resolve());
   const studentSaveQueueRef = useRef(Promise.resolve());
-  const ignoreNextPopStateRef = useRef(false);
 
   const [role, setRole] = useState(() => {
     if (initialUrlPreReg) return 'complete_prereg';
@@ -787,16 +796,6 @@ export default function App() {
     } catch {}
   };
 
-  const popHistoryEntryIfNeeded = () => {
-    try {
-      if (typeof window !== 'undefined' && window.history?.state?.kryaNav && window.history?.back) {
-        ignoreNextPopStateRef.current = true;
-        window.history.back();
-        setTimeout(() => { ignoreNextPopStateRef.current = false; }, 120);
-      }
-    } catch {}
-  };
-
   const copyWithFeedback = async (text, successMsg, onSuccessState) => {
     if (!text) return;
     try {
@@ -825,10 +824,6 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPopState = () => {
-      if (ignoreNextPopStateRef.current) {
-        ignoreNextPopStateRef.current = false;
-        return;
-      }
       if (editingStudent) { setEditingStudent(null); setConfirmDelete(false); return; }
       if (editingProf) { setEditingProf(null); setConfirmDelete(false); return; }
       if (editingPreReg) { setEditingPreReg(null); setConfirmDelete(false); return; }
@@ -946,44 +941,48 @@ export default function App() {
     return [...sortedProfs.map(p => ({ kind: 'prof', data: p })), ...activeStudents.map(s => ({ kind: 'student', data: s }))];
   }, [students, onlyProfessors, teamCategoryFilter]);
 
+  const syncFromCloud = async (showToast = false) => {
+    if (!supabase) return;
+    setLoadingCloud(true);
+    try {
+      const [stRes, prRes, preRes] = await Promise.all([
+        supabase.from('krya_students').select('*'),
+        supabase.from('krya_professors').select('*'),
+        supabase.from(PREREGS_TABLE).select('*')
+      ]);
+      if (!(stRes.error || prRes.error)) {
+        setCloudConnected(true);
+        setCloudStatusMsg('Conectado ao Supabase Nuvem');
+        if (stRes.data?.length) setStudents(stRes.data.map(extractRecord).filter(Boolean));
+        if (prRes.data?.length) {
+          const allPr = prRes.data.map(extractRecord).filter(Boolean);
+          const schedRecord = allPr.find(x => x.id === SCHEDULES_CLOUD_ID);
+          if (schedRecord?.schedules) setSchedules(schedRecord.schedules);
+          const cfgRecord = allPr.find(x => x.id === CONFIG_CLOUD_ID);
+          if (cfgRecord?.config) setConfig(normalizeConfig(cfgRecord.config));
+          const finRecord = allPr.find(x => x.id === FINANCES_STOCK_CLOUD_ID);
+          if (finRecord?.masterFinance) setMasterFinance(normalizeMasterFinance(finRecord.masterFinance));
+          const logRecord = allPr.find(x => x.id === AUDIT_LOGS_CLOUD_ID);
+          if (Array.isArray(logRecord?.logs)) setAuditLogs(logRecord.logs);
+          const realProfs = allPr.filter(x => ![SCHEDULES_CLOUD_ID, CONFIG_CLOUD_ID, AUDIT_LOGS_CLOUD_ID, FINANCES_STOCK_CLOUD_ID].includes(x.id) && !x.isSystemConfig);
+          if (realProfs.length) setProfessors(realProfs);
+        }
+        if (!preRes.error && preRes.data?.length) setPreRegs(dedupePreRegs(preRes.data.map(extractRecord)));
+        if (showToast) notifyInfoToast('Dados sincronizados com a nuvem!');
+      } else {
+        setCloudStatusMsg('Modo local (sem conexão com nuvem)');
+      }
+    } catch {
+      setCloudStatusMsg('Modo local (sem conexão com nuvem)');
+    } finally {
+      setLoadingCloud(false);
+    }
+  };
+
   useEffect(() => {
     if (!supabase) { setLoadingCloud(false); setCloudStatusMsg('Modo local ativo'); return; }
     let channel = null;
-
-    async function loadFromSupabase() {
-      try {
-        const [stRes, prRes, preRes] = await Promise.all([
-          supabase.from('krya_students').select('*'),
-          supabase.from('krya_professors').select('*'),
-          supabase.from(PREREGS_TABLE).select('*')
-        ]);
-        if (!(stRes.error || prRes.error)) {
-          setCloudConnected(true);
-          setCloudStatusMsg('Conectado ao Supabase Nuvem');
-          if (stRes.data?.length) setStudents(stRes.data.map(extractRecord).filter(Boolean));
-          if (prRes.data?.length) {
-            const allPr = prRes.data.map(extractRecord).filter(Boolean);
-            const schedRecord = allPr.find(x => x.id === SCHEDULES_CLOUD_ID);
-            if (schedRecord?.schedules) setSchedules(schedRecord.schedules);
-            const cfgRecord = allPr.find(x => x.id === CONFIG_CLOUD_ID);
-            if (cfgRecord?.config) setConfig(normalizeConfig(cfgRecord.config));
-            const finRecord = allPr.find(x => x.id === FINANCES_STOCK_CLOUD_ID);
-            if (finRecord?.masterFinance) setMasterFinance(normalizeMasterFinance(finRecord.masterFinance));
-            const logRecord = allPr.find(x => x.id === AUDIT_LOGS_CLOUD_ID);
-            if (Array.isArray(logRecord?.logs)) setAuditLogs(logRecord.logs);
-            const realProfs = allPr.filter(x => ![SCHEDULES_CLOUD_ID, CONFIG_CLOUD_ID, AUDIT_LOGS_CLOUD_ID, FINANCES_STOCK_CLOUD_ID].includes(x.id) && !x.isSystemConfig);
-            if (realProfs.length) setProfessors(realProfs);
-          }
-          if (!preRes.error && preRes.data?.length) setPreRegs(dedupePreRegs(preRes.data.map(extractRecord)));
-        } else setCloudStatusMsg('Modo local (sem conexão com nuvem)');
-      } catch {
-        setCloudStatusMsg('Modo local (sem conexão com nuvem)');
-      } finally {
-        setLoadingCloud(false);
-      }
-    }
-
-    loadFromSupabase();
+    syncFromCloud(false);
 
     try {
       channel = supabase
@@ -1369,7 +1368,7 @@ export default function App() {
       <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Download className="w-4 h-4" /> Instalar App Krya BJJ</h3>
-          <button type="button" onClick={() => { setShowInstallModal(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+          <button type="button" onClick={() => setShowInstallModal(false)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
         </div>
         {isIOS ? (
           <ol className="list-decimal list-inside space-y-1.5 text-xs text-slate-200">
@@ -1383,7 +1382,7 @@ export default function App() {
             <li>Toque em <strong>Instalar aplicativo</strong> ou <strong>Adicionar à tela inicial</strong>.</li>
           </ol>
         )}
-        <button type="button" onClick={() => { setShowInstallModal(false); popHistoryEntryIfNeeded(); }} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Entendi</button>
+        <button type="button" onClick={() => setShowInstallModal(false)} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Entendi</button>
       </div>
     </div>
   );
@@ -1491,7 +1490,7 @@ export default function App() {
             <input type="text" required placeholder="Telefone / WhatsApp" value={newPrePhone} onChange={(e) => setNewPrePhone(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />
             <input type="email" required placeholder="E-mail" value={newPreEmail} onChange={(e) => setNewPreEmail(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />
             <div className="flex gap-2 pt-1">
-              <button type="button" onClick={() => { setShowPreRegModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => setShowPreRegModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Gerar Link</button>
             </div>
           </form>
@@ -1505,13 +1504,13 @@ export default function App() {
               e.preventDefault();
               await savePreReg({ ...editingPreReg });
               await recordAuditLog('PRE_CADASTRO', `${actorName} editou o pré-cadastro de ${editingPreReg.name} (${editingPreReg.token})`);
-              setEditingPreReg(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
+              setEditingPreReg(null); setConfirmDelete(false);
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400">Ficha de Pré-Cadastro</h3>
-              <button type="button" onClick={() => { setEditingPreReg(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setEditingPreReg(null); setConfirmDelete(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
             </div>
             <div className="space-y-2.5 text-xs">
               <input type="text" required value={editingPreReg.name || ''} onChange={(e) => setEditingPreReg({ ...editingPreReg, name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
@@ -1523,7 +1522,7 @@ export default function App() {
               <button type="button" onClick={() => activateStudentFromPreReg(editingPreReg)} className="w-full py-2.5 rounded-xl bg-slate-800 text-emerald-300 font-bold text-xs">Ativar Ficha Direto Aqui</button>
               <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Salvar Alterações</button>
               {canDeletePreReg && (
-                <button type="button" onClick={async () => { await deletePreReg(editingPreReg.token); setEditingPreReg(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir Pré-Cadastro</button>
+                <button type="button" onClick={async () => { await deletePreReg(editingPreReg.token); setEditingPreReg(null); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir Pré-Cadastro</button>
               )}
             </div>
           </form>
@@ -1557,14 +1556,14 @@ export default function App() {
                 },
                 { type: beltChanged ? 'TROCA_FAIXA' : 'EDICAO_ALUNO', description: `atualizou a ficha do aluno ${editingStudent.name} (${editingStudent.code})` }
               );
-              setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
+              setEditingStudent(null); setConfirmDelete(false);
               notifyInfoToast(`Ficha de ${editingStudent.name} salva!`);
             }}
             className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Settings className="w-4 h-4" /> Ficha Cadastral do Aluno</h3>
-              <button type="button" onClick={() => { setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              <button type="button" onClick={() => { setEditingStudent(null); setConfirmDelete(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
             </div>
 
             {isMaster && (
@@ -1720,7 +1719,7 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     const targetId = editingStudent.id;
-                    setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded();
+                    setEditingStudent(null); setConfirmDelete(false);
                     setLoggedStudentId(targetId); setPromotedPanelMode('student'); setStudentTab('meu_perfil'); setRole('student');
                   }}
                   className="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1"
@@ -1740,7 +1739,7 @@ export default function App() {
                   <p className="text-xs text-red-200 font-semibold">Confirmar exclusão de <strong>{editingStudent.name}</strong>?</p>
                   <div className="flex gap-2">
                     <button type="button" onClick={() => setConfirmDelete(false)} className="flex-1 py-2 rounded-lg bg-slate-800 text-xs font-bold">Cancelar</button>
-                    <button type="button" onClick={async () => { await deleteStudent(editingStudent.id); setEditingStudent(null); setConfirmDelete(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-lg bg-red-600 text-white text-xs font-bold">Sim, Excluir</button>
+                    <button type="button" onClick={async () => { await deleteStudent(editingStudent.id); setEditingStudent(null); setConfirmDelete(false); }} className="flex-1 py-2 rounded-lg bg-red-600 text-white text-xs font-bold">Sim, Excluir</button>
                   </div>
                 </div>
               ))}
@@ -1767,7 +1766,7 @@ export default function App() {
                         { ...manualPayStudent, paymentStatus: 'Em dia', paidCompetence: currentCompetence, lastPaidDate: new Date().toISOString().slice(0, 10), creditBalance: nextCredit, status: 'Ativo', lastPaymentMethod: method, pendingPaymentMethod: '' },
                         { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00` }
                       );
-                      setManualPayStudent(null); popHistoryEntryIfNeeded();
+                      setManualPayStudent(null);
                     }}
                     className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
                   >
@@ -1776,7 +1775,7 @@ export default function App() {
                   </button>
                 ))}
               </div>
-              <button onClick={() => { setManualPayStudent(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
+              <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
             </div>
           </div>
         );
@@ -2089,6 +2088,9 @@ export default function App() {
                 <RefreshCw className="w-3.5 h-3.5" /> Painel Admin
               </button>
             )}
+            <button onClick={() => syncFromCloud(true)} title="Sincronizar com a nuvem" className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-amber-400">
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
             <button onClick={() => { pushNavState({ modal: 'pass' }); setNewStudentPass(''); setShowPassModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 px-2.5 py-1.5 rounded-lg">
               <KeyRound className="w-3.5 h-3.5 text-amber-400" /> Senha
             </button>
@@ -2102,24 +2104,10 @@ export default function App() {
           {renderFeedbackBanners()}
 
           <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1.5 rounded-2xl border border-slate-800">
-            <button
-              type="button"
-              onClick={() => {
-                if (studentTab !== 'meu_perfil') popHistoryEntryIfNeeded();
-                setStudentTab('meu_perfil');
-              }}
-              className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'meu_perfil' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
-            >
+            <button type="button" onClick={() => setStudentTab('meu_perfil')} className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'meu_perfil' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}>
               <CheckCircle2 className="w-4 h-4" /> Meu Perfil
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (studentTab !== 'equipe') pushNavState({ studentTab: 'equipe' });
-                setStudentTab('equipe');
-              }}
-              className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'equipe' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}
-            >
+            <button type="button" onClick={() => { pushNavState({ studentTab: 'equipe' }); setStudentTab('equipe'); }} className={`py-2.5 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 ${studentTab === 'equipe' ? 'bg-amber-500 text-slate-950' : 'text-slate-400'}`}>
               <Users className="w-4 h-4" /> Equipe / Colegas ({students.filter(s => s.status !== 'Inativo').length})
             </button>
           </div>
@@ -2329,14 +2317,14 @@ export default function App() {
 
         {showFamilyReqModal && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }); setShowFamilyReqModal(false); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }); setShowFamilyReqModal(false); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
               <select value={reqFamilyPlanId} onChange={(e) => setReqFamilyPlanId(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
                 {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
               </select>
               <input type="text" required placeholder="Nomes dos familiares" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
-                <button type="button" onClick={() => { setShowFamilyReqModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button type="button" onClick={() => setShowFamilyReqModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Enviar</button>
               </div>
             </form>
@@ -2348,7 +2336,7 @@ export default function App() {
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-center">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base text-white">{payModalStep === 'choose' ? 'Escolha como pagar' : 'Pagamento Pix • Krya BJJ'}</h3>
-                <button onClick={() => { setShowPixModal(false); popHistoryEntryIfNeeded(); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+                <button onClick={() => setShowPixModal(false)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
                 <div className="text-slate-400">Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong></div>
@@ -2369,7 +2357,7 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       saveStudent({ ...st, paymentStatus: 'Aguardando aprovação', pendingPaymentMethod: 'Dinheiro' }, { type: 'PAGAMENTO_DINHEIRO', description: `informou pagamento em Dinheiro (${st.name} • ${st.code})` });
-                      setShowPixModal(false); popHistoryEntryIfNeeded();
+                      setShowPixModal(false);
                       notifyInfoToast('Solicitação em Dinheiro enviada para autorização.');
                     }}
                     className="w-full p-3.5 rounded-2xl bg-slate-950 border border-slate-800 hover:border-amber-500/50 flex items-center justify-between"
@@ -2397,8 +2385,8 @@ export default function App() {
               <h3 className="font-bold text-base">Alterar Minha Senha</h3>
               <input type="text" placeholder="Nova senha (mín. 4)" value={newStudentPass} onChange={(e) => setNewStudentPass(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
-                <button onClick={() => { setShowPassModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
-                <button onClick={() => { if (isValidPasswordInput(newStudentPass)) { saveStudent({ ...st, password: newStudentPass.trim() }); setShowPassModal(false); popHistoryEntryIfNeeded(); } else notifySyncError('Mínimo 4 caracteres.'); }} className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
+                <button onClick={() => setShowPassModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button onClick={() => { if (isValidPasswordInput(newStudentPass)) { saveStudent({ ...st, password: newStudentPass.trim() }); setShowPassModal(false); } else notifySyncError('Mínimo 4 caracteres.'); }} className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
               </div>
             </div>
           </div>
@@ -2426,6 +2414,9 @@ export default function App() {
             <span className="font-bold text-sm truncate">{currentProfessor ? `Tatame • ${currentProfessor.name}` : 'Tatame • Professor'}</span>
           </div>
           <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => syncFromCloud(true)} title="Sincronizar" className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-amber-400">
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
             {currentProfessor && (
               <button type="button" onClick={() => { pushNavState({ modal: 'profProfile' }); setProfProfileName(currentProfessor.name || ''); setProfProfileBirthDate(currentProfessor.birthDate || ''); setProfProfilePhoto(currentProfessor.photo || ''); setShowProfProfileModal(true); }} className="flex items-center gap-1 text-xs bg-slate-800 text-amber-300 font-bold px-2.5 py-1.5 rounded-lg">
                 <Settings className="w-3.5 h-3.5" /> Meu Perfil
@@ -2439,26 +2430,8 @@ export default function App() {
           {renderFeedbackBanners()}
 
           <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (profTab !== 'chamada') popHistoryEntryIfNeeded();
-                setProfTab('chamada');
-              }}
-              className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'chamada' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}
-            >
-              Presenças ({todayStudentsForSchedule.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (profTab !== 'repasse') pushNavState({ profTab: 'repasse' });
-                setProfTab('repasse');
-              }}
-              className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'repasse' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}
-            >
-              Aulas & Repasse (R$ {myStats.currentEarned},00)
-            </button>
+            <button type="button" onClick={() => setProfTab('chamada')} className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'chamada' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}>Presenças ({todayStudentsForSchedule.length})</button>
+            <button type="button" onClick={() => { pushNavState({ profTab: 'repasse' }); setProfTab('repasse'); }} className={`py-2.5 rounded-xl text-xs font-bold border ${profTab === 'repasse' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-slate-900 text-slate-300 border-slate-800'}`}>Aulas & Repasse (R$ {myStats.currentEarned},00)</button>
           </div>
 
           {profTab === 'repasse' ? (
@@ -2516,7 +2489,7 @@ export default function App() {
               </div>
 
               <div className="space-y-3">
-                {[...students].sort(compareByGraduationDesc).filter(s => normalizeSearchText(s.name).includes(searchNorm)).map(st => {
+                {[...students].sort(compareByGraduationDesc).filter(s => matchesSearchQuery(s, searchNorm)).map(st => {
                   const isAdultBelt = st.category === 'Adultos (16+)' || isAdultBeltId(st.beltId);
                   const target = isAdultBelt ? getAdultClassesPerDegree(st.beltId) : getKidsClassesPerDegree(st.age, st.beltId);
                   const maxDeg = getMaxDegreesForBelt(st.category, st.beltId);
@@ -2540,13 +2513,13 @@ export default function App() {
 
         {showProfProfileModal && currentProfessor && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...currentProfessor, name: profProfileName.trim(), birthDate: profProfileBirthDate, photo: profProfilePhoto }); setShowProfProfileModal(false); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+            <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...currentProfessor, name: profProfileName.trim(), birthDate: profProfileBirthDate, photo: profProfilePhoto }); setShowProfProfileModal(false); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
               <h3 className="font-bold text-base text-amber-400">Meu Perfil</h3>
               <input type="text" required value={profProfileName} onChange={(e) => setProfProfileName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
               <input type="date" value={profProfileBirthDate} onChange={(e) => setProfProfileBirthDate(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
               <input type="file" accept="image/*" onChange={async (e) => { if (e.target.files?.[0]) setProfProfilePhoto(await compressImage(e.target.files[0], 300, 0.75)); }} className="text-xs text-slate-300" />
               <div className="flex gap-2">
-                <button type="button" onClick={() => { setShowProfProfileModal(false); popHistoryEntryIfNeeded(); }} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+                <button type="button" onClick={() => setShowProfProfileModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
                 <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
               </div>
             </form>
@@ -2568,6 +2541,7 @@ export default function App() {
   const totalRevenue = students.filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Em dia').reduce((acc, s) => acc + Number(s.fee || 0), 0);
   const pendingRevenue = students.filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus !== 'Em dia').reduce((acc, s) => acc + Number(getEffectiveFinancialState(s, students, config.dueToleranceDays).chargeAmount ?? s.fee ?? 0), 0);
   const awaitingApprovalCount = students.filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Aguardando aprovação').length;
+  const overdueCount = students.filter(s => s.familyRole !== 'dependente' && getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus === 'Vencido').length;
   const familyRequests = students.filter(s => s.familyRequest?.status === 'pending');
 
   const sortedFinancialStudents = [...students]
@@ -2594,7 +2568,7 @@ export default function App() {
     };
     const activeStudentSection = adminStudentSections[adminView] || null;
     const globalMatchingStudents = adminGlobalSearchNorm
-      ? orderedRegisteredStudents.filter(s => normalizeSearchText(s.name).includes(adminGlobalSearchNorm) || normalizeSearchText(s.code).includes(adminGlobalSearchNorm))
+      ? orderedRegisteredStudents.filter(s => matchesSearchQuery(s, adminGlobalSearchNorm))
       : [];
 
     return (
@@ -2608,8 +2582,11 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
+            <button type="button" onClick={() => syncFromCloud(true)} title="Sincronizar" className="p-2 rounded-lg bg-slate-800 text-slate-300 hover:text-amber-400">
+              <RefreshCw className="w-3.5 h-3.5" />
+            </button>
             {isPromotedStudentAdmin && (
-              <button type="button" onClick={() => { if (adminView !== 'menu') popHistoryEntryIfNeeded(); setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('student'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
+              <button type="button" onClick={() => { setAdminView('menu'); setAdminGlobalSearch(''); setPromotedPanelMode('student'); }} className="flex items-center gap-1 text-xs bg-amber-500 text-slate-950 font-black px-2.5 py-1.5 rounded-lg">
                 <RefreshCw className="w-3.5 h-3.5" /> Painel do Aluno
               </button>
             )}
@@ -2638,7 +2615,7 @@ export default function App() {
 
               <div className="relative">
                 <Search className="w-4 h-4 text-amber-400 absolute left-3.5 top-3" />
-                <input type="text" placeholder="Busca rápida de aluno por nome ou código..." value={adminGlobalSearch} onChange={(e) => setAdminGlobalSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-2xl pl-10 pr-9 py-2.5 text-sm outline-none" />
+                <input type="text" placeholder="Busca rápida por nome, código, telefone ou faixa..." value={adminGlobalSearch} onChange={(e) => setAdminGlobalSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-2xl pl-10 pr-9 py-2.5 text-sm outline-none" />
                 {adminGlobalSearch && <button type="button" onClick={() => setAdminGlobalSearch('')} className="text-slate-400 absolute right-3 top-2.5"><X className="w-4 h-4" /></button>}
               </div>
 
@@ -2659,7 +2636,7 @@ export default function App() {
                     { id: 'kids', title: 'Kids / Juvenil (7–15)', desc: 'Toque no nome ou engrenagem para editar ficha', count: kidsStudents.length, icon: Users },
                     { id: 'baby_kids', title: 'Baby Kids (4–6)', desc: 'Toque no nome ou engrenagem para editar ficha', count: babyKidsStudents.length, icon: Users },
                     ...(canConfirmCheckins ? [{ id: 'presencas', title: 'Confirmar Presenças', desc: 'Check-ins pendentes', count: allPendingCheckinStudents.length + pendingTeacherCheckinProfs.length, icon: Calendar }] : []),
-                    ...(canManageFinanceActions ? [{ id: 'financeiro', title: 'Financeiro & Baixas', desc: 'Mensalidades e autorizações', count: awaitingApprovalCount + familyRequests.length, icon: DollarSign }] : [])
+                    ...(canManageFinanceActions ? [{ id: 'financeiro', title: 'Financeiro & Baixas', desc: `${overdueCount} vencido(s) • ${awaitingApprovalCount} em análise`, count: awaitingApprovalCount + familyRequests.length, icon: DollarSign }] : [])
                   ].map(card => {
                     const IconComp = card.icon;
                     return (
@@ -2675,7 +2652,7 @@ export default function App() {
           ) : (
             <div className="space-y-3">
               <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                <button type="button" onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); popHistoryEntryIfNeeded(); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
+                <button type="button" onClick={() => { setAdminView('menu'); setSearch(''); setAdminOnlyPendingFilter(false); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800">
                   <ArrowLeft className="w-4 h-4" /> Voltar ao Menu
                 </button>
                 <div className="font-black text-sm text-white">{activeStudentSection ? activeStudentSection.title : adminView.toUpperCase()}</div>
@@ -2696,13 +2673,13 @@ export default function App() {
 
               {activeStudentSection && (
                 <div className="space-y-2.5">
-                  <input type="text" placeholder="Buscar aluno por nome ou código..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
+                  <input type="text" placeholder="Buscar por nome, código, telefone ou faixa..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
                   <div className="flex gap-2">
                     <button type="button" onClick={() => setAdminOnlyPendingFilter(false)} className={`flex-1 py-2 rounded-xl text-xs font-bold border ${!adminOnlyPendingFilter ? 'bg-slate-200 text-slate-950' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>Todos ({activeStudentSection.items.length})</button>
                     <button type="button" onClick={() => setAdminOnlyPendingFilter(true)} className={`flex-1 py-2 rounded-xl text-xs font-bold border ${adminOnlyPendingFilter ? 'bg-red-500 text-white' : 'bg-slate-900 text-slate-400 border-slate-800'}`}>Só Inativos / Vencidos</button>
                   </div>
                   {activeStudentSection.items
-                    .filter(s => normalizeSearchText(s.name).includes(searchNorm) || normalizeSearchText(s.code).includes(searchNorm))
+                    .filter(s => matchesSearchQuery(s, searchNorm))
                     .filter(s => !adminOnlyPendingFilter || getEffectiveFinancialState(s, students, config.dueToleranceDays).isBlocked || getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus !== 'Em dia')
                     .map(renderAdminStudentCard)}
                 </div>
@@ -2746,8 +2723,9 @@ export default function App() {
   // PAINEL MASTER (DONO)
   // =========================================================================
   const stockProfitTotal = (masterFinance.stockItems || []).reduce((acc, item) => acc + ((Number(item.sellPrice) || 0) - (Number(item.costPrice) || 0)) * (Number(item.soldQty) || 0), 0);
+  const teacherPayoutTotal = onlyProfessors.reduce((acc, p) => acc + getProfessorMonthlyStats(p, config.teacherClassRate ?? 36).currentEarned, 0);
   const totalUtilityBills = (Number(masterFinance.waterBill) || 0) + (Number(masterFinance.electricityBill) || 0) + (Number(masterFinance.otherExpenses) || 0);
-  const masterNetProfit = totalRevenue + stockProfitTotal - totalUtilityBills;
+  const masterNetProfit = totalRevenue + stockProfitTotal - totalUtilityBills - teacherPayoutTotal;
 
   const folderDefinitions = [
     { id: 'adultos', title: 'Alunos Adultos', subtitle: '16+ anos', count: adultStudents.length, items: adultStudents },
@@ -2765,6 +2743,7 @@ export default function App() {
           <div><div className="font-black text-sm">KRYA BJJ</div><div className="text-[10px] text-amber-400 uppercase font-bold">Controle Total • Dono Master</div></div>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => syncFromCloud(true)} title="Sincronizar" className="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-amber-400"><RefreshCw className="w-4 h-4" /></button>
           <button onClick={() => { pushNavState({ modal: 'preReg' }); setShowPreRegModal(true); }} className="flex items-center gap-1.5 bg-amber-500 text-slate-950 font-bold text-xs px-3 py-2 rounded-xl"><UserPlus className="w-4 h-4" /> Pré-Cadastro</button>
           <button onClick={handleLogout} className="p-2 rounded-xl bg-slate-800 text-slate-300"><LogOut className="w-4 h-4" /></button>
         </div>
@@ -2776,21 +2755,18 @@ export default function App() {
 
         <div className="flex gap-2 overflow-x-auto pb-2">
           {[
-            { id: 'alunos', label: `Turmas & Equipe (${students.length + visibleStaff.length})` },
+            { id: 'alunos', label: `Turmas & Equipe (${students.length + visibleStaff.length + promotedAdminStudents.length})` },
             { id: 'horarios', label: `Horários & Presenças (${allPendingCheckinStudents.length + pendingTeacherCheckinProfs.length})` },
             { id: 'precadastro', label: `Pré-Cadastrados (${pendingPreRegs.length})` },
             { id: 'cadastrados', label: `Cadastrados (${students.length})` },
-            { id: 'financeiro', label: `Financeiro (${awaitingApprovalCount + familyRequests.length})` },
+            { id: 'financeiro', label: `Financeiro (${overdueCount} venc. • ${awaitingApprovalCount} an.)` },
             { id: 'controle_master', label: 'Finanças & Estoque' },
             { id: 'historico', label: `Histórico (${auditLogs.length})` },
             { id: 'config', label: 'Configurações' }
           ].map(tab => (
             <button
               key={tab.id}
-              onClick={() => {
-                if (selectedFolder) popHistoryEntryIfNeeded();
-                setActiveTab(tab.id); setSelectedFolder(null); setSearch('');
-              }}
+              onClick={() => { setActiveTab(tab.id); setSelectedFolder(null); setSearch(''); }}
               className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${activeTab === tab.id ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-300 border border-slate-800'}`}
             >
               {tab.label}
@@ -2812,15 +2788,15 @@ export default function App() {
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center justify-between bg-slate-900 border border-slate-800 rounded-2xl p-3">
-                  <button onClick={() => { setSelectedFolder(null); popHistoryEntryIfNeeded(); }} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-950"><ArrowLeft className="w-4 h-4" /> Pastas</button>
+                  <button onClick={() => setSelectedFolder(null)} className="flex items-center gap-1.5 text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-950"><ArrowLeft className="w-4 h-4" /> Pastas</button>
                   <div className="font-black text-sm text-white">{currentFolderObj?.title}</div>
                 </div>
-                <input type="text" placeholder="Buscar..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
+                <input type="text" placeholder="Buscar por nome, código, telefone ou faixa..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
 
                 {selectedFolder === 'professores' ? (
                   <div className="space-y-4">
                     <div className="grid sm:grid-cols-2 gap-3">
-                      {visibleStaff.filter(p => normalizeSearchText(p.name).includes(searchNorm)).map(prof => (
+                      {visibleStaff.filter(p => matchesSearchQuery(p, searchNorm)).map(prof => (
                         <div key={prof.id} onClick={() => { pushNavState({ modal: 'prof', id: prof.id }); setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/40">
                           <div>
                             <div className="font-bold text-sm">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
@@ -2830,7 +2806,7 @@ export default function App() {
                         </div>
                       ))}
 
-                      {promotedAdminStudents.filter(st => normalizeSearchText(st.name).includes(searchNorm) || normalizeSearchText(st.code).includes(searchNorm)).map(st => (
+                      {promotedAdminStudents.filter(st => matchesSearchQuery(st, searchNorm)).map(st => (
                         <div key={`promo_${st.id}`} onClick={() => openAdminStudentFicha(st)} className="bg-slate-900 border border-amber-500/40 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-400">
                           <div>
                             <div className="font-bold text-sm">{st.name} <span className="text-[10px] text-amber-300 font-bold">(Aluno/Admin)</span></div>
@@ -2873,7 +2849,7 @@ export default function App() {
                   </div>
                 ) : (
                   <div className="grid sm:grid-cols-2 gap-3">
-                    {(currentFolderObj?.items || []).filter(s => normalizeSearchText(s.name).includes(searchNorm) || normalizeSearchText(s.code).includes(searchNorm)).map(renderAdminStudentCard)}
+                    {(currentFolderObj?.items || []).filter(s => matchesSearchQuery(s, searchNorm)).map(renderAdminStudentCard)}
                   </div>
                 )}
               </div>
@@ -2934,8 +2910,8 @@ export default function App() {
 
         {activeTab === 'cadastrados' && (
           <div className="space-y-2.5">
-            <input type="text" placeholder="Buscar aluno..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
-            {orderedRegisteredStudents.filter(s => normalizeSearchText(s.name).includes(searchNorm) || normalizeSearchText(s.code).includes(searchNorm)).map(renderAdminStudentCard)}
+            <input type="text" placeholder="Buscar por nome, código, telefone ou faixa..." value={search} onChange={(e) => setSearch(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />
+            {orderedRegisteredStudents.filter(s => matchesSearchQuery(s, searchNorm)).map(renderAdminStudentCard)}
           </div>
         )}
 
@@ -2944,6 +2920,18 @@ export default function App() {
             <div className="grid grid-cols-2 gap-3">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">Recebido ({currentCompetence})</div><div className="text-xl font-black text-emerald-400">R$ {totalRevenue},00</div></div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">A Receber / Vencidos</div><div className="text-xl font-black text-amber-400">R$ {pendingRevenue},00</div></div>
+            </div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {[
+                { id: 'todos', label: 'Todos' },
+                { id: 'pendente', label: `Pendentes / Vencidos (${overdueCount})` },
+                { id: 'aguardando', label: `Aguardando (${awaitingApprovalCount})` },
+                { id: 'em_dia', label: 'Em dia' }
+              ].map(f => (
+                <button type="button" key={f.id} onClick={() => setFinanceFilter(f.id)} className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap ${financeFilter === f.id ? 'bg-slate-200 text-slate-950' : 'bg-slate-900 text-slate-400 border border-slate-800'}`}>
+                  {f.label}
+                </button>
+              ))}
             </div>
             {sortedFinancialStudents.map(st => {
               const fin = getEffectiveFinancialState(st, students, config.dueToleranceDays);
@@ -2970,11 +2958,12 @@ export default function App() {
 
         {activeTab === 'controle_master' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Receita Alunos</div><div className="text-lg font-black text-emerald-400">R$ {totalRevenue},00</div></div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Lucro Estoque</div><div className="text-lg font-black text-amber-400">R$ {stockProfitTotal},00</div></div>
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Repasse Profs</div><div className="text-lg font-black text-purple-300">-R$ {teacherPayoutTotal},00</div></div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Contas</div><div className="text-lg font-black text-red-400">-R$ {totalUtilityBills},00</div></div>
-              <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Líquido</div><div className="text-lg font-black text-emerald-400">R$ {masterNetProfit},00</div></div>
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-3.5 col-span-2 sm:col-span-1"><div className="text-[11px] text-slate-400">Líquido</div><div className={`text-lg font-black ${masterNetProfit >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>R$ {masterNetProfit},00</div></div>
             </div>
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid sm:grid-cols-3 gap-3 text-xs">
               <div><label className="text-slate-400 block mb-1">Água (R$)</label><input type="number" value={masterFinance.waterBill} onChange={(e) => saveMasterFinance({ ...masterFinance, waterBill: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
@@ -3021,8 +3010,16 @@ export default function App() {
 
       {editingProf && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), degrees: Number(editingProf.degrees) || 0, adminPermissions: getNormalizedAdminPermissions(editingProf) }); setEditingProf(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400">Editar Equipe</h3><button type="button" onClick={() => { setEditingProf(null); popHistoryEntryIfNeeded(); }}><X className="w-4 h-4" /></button></div>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!isValidPasswordInput(editingProf.password)) { notifySyncError('A senha da equipe deve ter pelo menos 4 caracteres.'); return; }
+              await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), degrees: Number(editingProf.degrees) || 0, adminPermissions: getNormalizedAdminPermissions(editingProf) });
+              setEditingProf(null);
+            }}
+            className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400">Editar Equipe</h3><button type="button" onClick={() => setEditingProf(null)}><X className="w-4 h-4" /></button></div>
             <input type="text" required value={editingProf.name} onChange={(e) => setEditingProf({ ...editingProf, name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-2">
               <input type="text" value={editingProf.login || ''} onChange={(e) => setEditingProf({ ...editingProf, login: e.target.value.toUpperCase() })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" />
@@ -3050,18 +3047,18 @@ export default function App() {
               );
             })()}
             <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Salvar</button>
-            <button type="button" onClick={async () => { await deleteProfessor(editingProf.id); setEditingProf(null); popHistoryEntryIfNeeded(); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir</button>
+            <button type="button" onClick={async () => { await deleteProfessor(editingProf.id); setEditingProf(null); }} className="w-full py-2 rounded-xl bg-red-950/60 text-red-300 font-bold text-xs">Excluir</button>
           </form>
         </div>
       )}
 
       {feeEditStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...feeEditStudent, fee: Math.max(0, Number(feeEditValue) || 0) }); setFeeEditStudent(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...feeEditStudent, fee: Math.max(0, Number(feeEditValue) || 0) }); setFeeEditStudent(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
             <h3 className="font-bold text-base text-amber-400">Alterar Mensalidade ({feeEditStudent.name})</h3>
             <input type="number" required value={feeEditValue} onChange={(e) => setFeeEditValue(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setFeeEditStudent(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => setFeeEditStudent(null)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
             </div>
           </form>
@@ -3070,13 +3067,13 @@ export default function App() {
 
       {creditModalStudent && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...creditModalStudent, lastPaidDate: creditPaidDate, lastPaidAmount: Number(creditPaidAmount) || 0, creditBalance: Math.max(0, Number(creditBalanceInput) || 0) }); setCreditModalStudent(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 text-xs">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...creditModalStudent, lastPaidDate: creditPaidDate, lastPaidAmount: Number(creditPaidAmount) || 0, creditBalance: Math.max(0, Number(creditBalanceInput) || 0) }); setCreditModalStudent(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 text-xs">
             <h3 className="font-bold text-base text-emerald-400">Crédito ({creditModalStudent.name})</h3>
             <input type="date" value={creditPaidDate} onChange={(e) => setCreditPaidDate(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="number" placeholder="Valor pago (R$)" value={creditPaidAmount} onChange={(e) => setCreditPaidAmount(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="number" placeholder="Saldo de crédito (R$)" value={creditBalanceInput} onChange={(e) => setCreditBalanceInput(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setCreditModalStudent(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 font-bold">Cancelar</button>
+              <button type="button" onClick={() => setCreditModalStudent(null)} className="flex-1 py-2 rounded-xl bg-slate-800 font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-bold">Salvar</button>
             </div>
           </form>
@@ -3085,12 +3082,12 @@ export default function App() {
 
       {editingSchedule && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveSchedules(schedules.map(sc => sc.id === editingSchedule.id ? editingSchedule : sc)); setEditingSchedule(null); popHistoryEntryIfNeeded(); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveSchedules(schedules.map(sc => sc.id === editingSchedule.id ? editingSchedule : sc)); setEditingSchedule(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
             <h3 className="font-bold text-base text-amber-400">Editar Horário</h3>
             <input type="time" value={editingSchedule.time} onChange={(e) => setEditingSchedule({ ...editingSchedule, time: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <input type="text" value={editingSchedule.title} onChange={(e) => setEditingSchedule({ ...editingSchedule, title: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="flex gap-2">
-              <button type="button" onClick={() => { setEditingSchedule(null); popHistoryEntryIfNeeded(); }} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
+              <button type="button" onClick={() => setEditingSchedule(null)} className="flex-1 py-2 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
               <button type="submit" className="flex-1 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Salvar</button>
             </div>
           </form>
