@@ -77,7 +77,7 @@ const INITIAL_SCHEDULES = [
 ];
 
 const INITIAL_PROFESSORS = [
-  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 1, classes: 'Adultos, Kids & Baby Kids', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, photo: '' },
+  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 2, classes: 'Adultos, Kids & Baby Kids', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, photo: '' },
   { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', birthDate: '', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, photo: '' },
   { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' },
   { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
@@ -544,8 +544,6 @@ function getAvailableBelts(category, birthDateStr, age) {
   return KIDS_BELTS;
 }
 
-const needsBlueBeltTransition = (student) => Boolean(student && student.category !== 'Adultos (16+)' && getGraduationYearAge(student.birthDate, student.age) >= 16);
-
 function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin') {
   const prevHistory = Array.isArray(student.attendanceHistory) ? student.attendanceHistory : [];
   return [{ id: generateUniqueId('att'), date: new Date().toLocaleDateString('pt-BR'), label: label || student.pendingCheckin?.label || 'Aula Confirmada', confirmedBy }, ...prevHistory].slice(0, 60);
@@ -575,30 +573,6 @@ function buildCredentialsWhatsAppLink(phone, name, code, password) {
   const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
   const msg = `Olá ${name}! Seu acesso ao aplicativo Krya BJJ está ativo.\n\nAcesse: ${appUrl}\nLogin: ${code}\nSenha: ${password}`;
   const digits = (phone || '').replace(/\D/g, '');
-  return `${digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text='}${encodeURIComponent(msg)}`;
-}
-
-function buildTermWhatsAppLink(targetPhone, student, recipientLabel = 'Aluno') {
-  const isMinor = Number(student.age) < 18;
-  const guardianName = student.guardianFullName || student.guardianName || 'Responsável Legal';
-  const docLines = isMinor ? `\nResponsável Legal: ${guardianName}\nCPF: ${student.guardianCpf || 'Não informado'}\nRG: ${student.guardianRg || 'Não informado'}` : '';
-  const reportState = getMedicalReportState(student);
-  const specialLines = student.hasSpecialCondition ? `\nCondição Especial: ${student.specialConditionDesc || 'Informada'}\nLaudo: ${reportState.hasReport ? 'Anexado' : `Prazo até ${reportState.deadlineStr}`}` : '';
-  const msg = `COMPROVAÇÃO DE ACEITE DO TERMO — KRYA BJJ\n\nDestinatário: ${recipientLabel}\nAtleta/Aluno: ${student.name} (${student.code})\nStatus: ACEITO DIGITALMENTE ✓\nData/Hora: ${student.termsAcceptedAt || new Date().toLocaleString('pt-BR')}${docLines}${specialLines}\n\nOss! 🖤💛`;
-  const digits = (targetPhone || '').replace(/\D/g, '');
-  return `${digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text='}${encodeURIComponent(msg)}`;
-}
-
-function buildRenewalWhatsAppLink(student, fin) {
-  const firstName = (student.name || 'Atleta').split(' ')[0];
-  const guardianLabel = student.guardianFullName || student.guardianName;
-  const greeting = student.age < 18 && guardianLabel
-    ? `Olá ${guardianLabel}! Passando para lembrar da renovação do plano de ${firstName} na Krya BJJ.`
-    : `Olá ${firstName}! Passando para lembrar da renovação do seu plano na Krya BJJ.`;
-  const plan = student.familyRole === 'titular' ? getFamilyPlanById(student.familyPlanId) : null;
-  const amount = fin?.chargeAmount ?? student.fee;
-  const msg = `${greeting}\n${plan ? `Plano: ${plan.name}` : `Categoria: ${student.category}`}\nValor: R$ ${amount},00\nVencimento: todo dia ${student.dueDay}\n\nOss! 🖤💛`;
-  const digits = (student.phone || '').replace(/\D/g, '');
   return `${digits ? `https://wa.me/55${digits}?text=` : 'https://wa.me/?text='}${encodeURIComponent(msg)}`;
 }
 
@@ -732,9 +706,6 @@ export default function App() {
   const [newStockCost, setNewStockCost] = useState('0');
   const [newStockPrice, setNewStockPrice] = useState('0');
 
-  const [editingPixKeyInModal, setEditingPixKeyInModal] = useState(false);
-  const [pixKeyDraft, setPixKeyDraft] = useState('');
-
   const [showProfProfileModal, setShowProfProfileModal] = useState(false);
   const [profProfileName, setProfProfileName] = useState('');
   const [profProfileBirthDate, setProfProfileBirthDate] = useState('');
@@ -754,7 +725,6 @@ export default function App() {
   const [newPrePhone, setNewPrePhone] = useState('');
   const [newPreEmail, setNewPreEmail] = useState('');
   const [completedCredentials, setCompletedCredentials] = useState(null);
-  const [copiedCreds, setCopiedCreds] = useState(false);
   const [submittingPreReg, setSubmittingPreReg] = useState(false);
 
   const [compName, setCompName] = useState(() => initialUrlPreReg?.name || '');
@@ -920,15 +890,15 @@ export default function App() {
   const allPendingCheckinStudents = useMemo(() => students.filter(s => Boolean(s.pendingCheckin?.scheduleId)), [students]);
   const pendingTeacherCheckinProfs = useMemo(() => professors.filter(p => Boolean(p.pendingTeacherCheckin?.scheduleId)), [professors]);
   const activeStaffSchedule = useMemo(() => schedules.find(sc => sc.id === staffActiveScheduleId) || schedules[0] || null, [schedules, staffActiveScheduleId]);
-  const checkinsForActiveSchedule = useMemo(() => allPendingCheckinStudents.filter(s => s.pendingCheckin?.scheduleId === activeStaffSchedule?.id), [allPendingCheckinStudents, activeStaffSchedule]);
 
   const teamMembers = useMemo(() => {
     const activeStudents = [...students].filter(s => s.status !== 'Inativo').sort(compareByGraduationDesc);
-    if (teamCategoryFilter === 'professores') return onlyProfessors.map(p => ({ kind: 'prof', data: p }));
+    const sortedProfs = [...onlyProfessors].sort(compareByGraduationDesc);
+    if (teamCategoryFilter === 'professores') return sortedProfs.map(p => ({ kind: 'prof', data: p }));
     if (teamCategoryFilter === 'adultos') return activeStudents.filter(s => s.category === 'Adultos (16+)').map(s => ({ kind: 'student', data: s }));
     if (teamCategoryFilter === 'kids') return activeStudents.filter(s => isKidsOrJuvenilCategory(s.category)).map(s => ({ kind: 'student', data: s }));
     if (teamCategoryFilter === 'baby_kids') return activeStudents.filter(s => s.category === 'Baby Kids (4-6)').map(s => ({ kind: 'student', data: s }));
-    return [...onlyProfessors.map(p => ({ kind: 'prof', data: p })), ...activeStudents.map(s => ({ kind: 'student', data: s }))];
+    return [...sortedProfs.map(p => ({ kind: 'prof', data: p })), ...activeStudents.map(s => ({ kind: 'student', data: s }))];
   }, [students, onlyProfessors, teamCategoryFilter]);
 
   useEffect(() => {
@@ -1944,7 +1914,7 @@ export default function App() {
   }
 
   // =========================================================================
-  // PAINEL DO ALUNO (INCLUI ABA EQUIPE / COLEGAS)
+  // PAINEL DO ALUNO (INCLUI ABA EQUIPE / COLEGAS ORDENADA POR GRADUAÇÃO)
   // =========================================================================
   if (role === 'student' && !(isPromotedStudentAdmin && promotedPanelMode === 'admin')) {
     const st = currentStudent || students[0];
@@ -2260,7 +2230,7 @@ export default function App() {
 
                 {!fin.isDependent && fin.paymentStatus !== 'Em dia' && st.familyRequest?.status !== 'pending' && (
                   <button
-                    onClick={() => { setCopiedPix(false); setEditingPixKeyInModal(false); setPixKeyDraft(config.pixKey || ''); setPayModalStep('choose'); setShowPixModal(true); }}
+                    onClick={() => { setCopiedPix(false); setPayModalStep('choose'); setShowPixModal(true); }}
                     className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-lg ${fin.paymentStatus === 'Vencido' ? 'bg-red-500 hover:bg-red-400 text-white' : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'}`}
                   >
                     <DollarSign className="w-4 h-4" /> Pagar Mensalidade (R$ {fin.chargeAmount},00)
@@ -2296,7 +2266,7 @@ export default function App() {
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-center">
               <div className="flex items-center justify-between">
                 <h3 className="font-bold text-base text-white">{payModalStep === 'choose' ? 'Escolha como pagar' : 'Pagamento Pix • Krya BJJ'}</h3>
-                <button onClick={() => { setShowPixModal(false); setEditingPixKeyInModal(false); }} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
+                <button onClick={() => setShowPixModal(false)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs space-y-1">
                 <div className="text-slate-400">Valor a Pagar: <strong className="text-emerald-400 text-sm">R$ {fin.chargeAmount},00</strong></div>
@@ -2747,7 +2717,7 @@ export default function App() {
                         <div key={prof.id} onClick={() => { setEditingProf({ ...prof, adminPermissions: getNormalizedAdminPermissions(prof) }); setConfirmDelete(false); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between cursor-pointer hover:border-amber-500/40">
                           <div>
                             <div className="font-bold text-sm">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
-                            <div className="text-xs font-mono text-slate-400">Login: {prof.login} • Senha: {prof.password}</div>
+                            <div className="text-xs text-slate-400">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • Login: <span className="font-mono">{prof.login}</span></div>
                           </div>
                           <Settings className="w-4 h-4 text-slate-400" />
                         </div>
@@ -2771,6 +2741,14 @@ export default function App() {
                         ))}
                       </div>
                       <input type="text" placeholder="Nome" value={newProfName} onChange={(e) => setNewProfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+                      {newProfRole === 'prof' && (
+                        <div className="grid grid-cols-2 gap-2">
+                          <select value={newProfBelt} onChange={(e) => setNewProfBelt(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">
+                            {ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}
+                          </select>
+                          <input type="number" min={0} max={6} placeholder="Graus" value={newProfDegrees} onChange={(e) => setNewProfDegrees(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+                        </div>
+                      )}
                       <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Adicionar e Gerar Acesso</button>
                       {lastCreatedProf && <div className="text-xs text-emerald-400 font-mono">Criado: {lastCreatedProf.login} / {lastCreatedProf.password}</div>}
                     </form>
@@ -2925,13 +2903,21 @@ export default function App() {
 
       {editingProf && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), adminPermissions: getNormalizedAdminPermissions(editingProf) }); setEditingProf(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto">
+          <form onSubmit={async (e) => { e.preventDefault(); await saveProfessor({ ...editingProf, login: (editingProf.login || '').trim().toUpperCase(), password: (editingProf.password || '').trim(), degrees: Number(editingProf.degrees) || 0, adminPermissions: getNormalizedAdminPermissions(editingProf) }); setEditingProf(null); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400">Editar Equipe</h3><button type="button" onClick={() => setEditingProf(null)}><X className="w-4 h-4" /></button></div>
             <input type="text" required value={editingProf.name} onChange={(e) => setEditingProf({ ...editingProf, name: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
             <div className="grid grid-cols-2 gap-2">
               <input type="text" value={editingProf.login || ''} onChange={(e) => setEditingProf({ ...editingProf, login: e.target.value.toUpperCase() })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" />
               <input type="text" value={editingProf.password || ''} onChange={(e) => setEditingProf({ ...editingProf, password: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" />
             </div>
+            {editingProf.role === 'prof' && (
+              <div className="grid grid-cols-2 gap-2">
+                <select value={editingProf.beltId || 'preta'} onChange={(e) => setEditingProf({ ...editingProf, beltId: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">
+                  {ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}
+                </select>
+                <input type="number" min={0} max={6} placeholder="Graus" value={editingProf.degrees ?? 0} onChange={(e) => setEditingProf({ ...editingProf, degrees: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+              </div>
+            )}
             {editingProf.role === 'admin' && (() => {
               const perms = getNormalizedAdminPermissions(editingProf);
               return (
