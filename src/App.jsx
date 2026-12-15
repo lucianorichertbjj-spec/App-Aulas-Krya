@@ -496,13 +496,11 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
   const ref = titular || student;
 
   const currentComp = getCurrentCompetence();
+  const paidThisMonthByDate =
+    typeof ref.lastPaidDate === 'string' && ref.lastPaidDate.startsWith(currentComp);
   const isPaidThisMonth =
     ref.paymentStatus === 'Em dia' &&
-    (!ref.paidCompetence || ref.paidCompetence === currentComp);
-
-  const effectiveStatus = isPaidThisMonth
-    ? 'Em dia'
-    : (ref.paymentStatus === 'Aguardando aprovação' ? 'Aguardando aprovação' : 'Pendente');
+    (ref.paidCompetence === currentComp || paidThisMonthByDate);
 
   const now = new Date();
   const todayDay = now.getDate();
@@ -510,7 +508,19 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 3) {
   const dueDay = Number(ref.dueDay || 5);
   const dueLimit = Math.min(daysInMonth, dueDay + Number(toleranceDays || 0));
 
-  const isOverdue = effectiveStatus !== 'Em dia' && todayDay > dueLimit;
+  const isOverdue =
+    !isPaidThisMonth &&
+    ref.paymentStatus !== 'Aguardando aprovação' &&
+    (ref.paymentStatus === 'Vencido' || todayDay > dueLimit);
+
+  const effectiveStatus = isPaidThisMonth
+    ? 'Em dia'
+    : ref.paymentStatus === 'Aguardando aprovação'
+    ? 'Aguardando aprovação'
+    : isOverdue
+    ? 'Vencido'
+    : 'Pendente';
+
   const reportState = getMedicalReportState(student, now.getTime());
   const isBlocked =
     student.status === 'Inativo' ||
@@ -2194,7 +2204,7 @@ export default function App() {
     await savePreReg({ ...pr, used: true, generatedCode: code });
     setEditingPreReg(null);
     setConfirmDelete(false);
-    setEditingStudent({ ...newStudent });
+    openAdminStudentFicha(newStudent);
   };
 
   const handleLogin = (e) => {
@@ -2565,7 +2575,11 @@ export default function App() {
   const teamSearchNorm = normalizeSearchText(teamSearch);
 
   const openAdminStudentFicha = (targetStudent) => {
-    setEditingStudent({ ...targetStudent });
+    const eff = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
+    setEditingStudent({
+      ...targetStudent,
+      paymentStatus: eff.paymentStatus
+    });
     setConfirmDelete(false);
   };
 
@@ -2607,7 +2621,7 @@ export default function App() {
             <div className="flex flex-wrap gap-1 mt-1">
               {fin.isBlocked && (
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/30">
-                  Bloqueado / Inativo
+                  {fin.isOverdue ? 'Mensalidade Vencida' : 'Bloqueado / Inativo'}
                 </span>
               )}
               {targetStudent.hasSpecialCondition && !fin.hasMedicalReport && (
@@ -2637,6 +2651,8 @@ export default function App() {
           <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
             fin.paymentStatus === 'Em dia'
               ? 'bg-emerald-500/15 text-emerald-400'
+              : fin.paymentStatus === 'Vencido'
+              ? 'bg-red-500/20 text-red-300 border border-red-500/40'
               : fin.paymentStatus === 'Aguardando aprovação'
               ? 'bg-blue-500/15 text-blue-300'
               : 'bg-amber-500/15 text-amber-300'
@@ -4363,10 +4379,23 @@ export default function App() {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  await saveStudent(editingStudent, {
-                    type: 'EDICAO_ALUNO',
-                    description: `atualizou a ficha de ${editingStudent.name} (${editingStudent.code})`
-                  });
+                  const nextPaidComp =
+                    editingStudent.paymentStatus === 'Em dia'
+                      ? (editingStudent.paidCompetence || currentComp)
+                      : '';
+                  await saveStudent(
+                    {
+                      ...editingStudent,
+                      paidCompetence: nextPaidComp,
+                      lastPaidDate: editingStudent.paymentStatus === 'Em dia'
+                        ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10))
+                        : ''
+                    },
+                    {
+                      type: 'EDICAO_ALUNO',
+                      description: `atualizou a ficha de ${editingStudent.name} (${editingStudent.code})`
+                    }
+                  );
                   setEditingStudent(null);
                   setConfirmDelete(false);
                   notifyInfoToast(`Ficha de ${editingStudent.name} salva!`);
@@ -4465,18 +4494,34 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  {canPromoEditFee && (
+                  <div className="grid grid-cols-2 gap-2">
+                    {canPromoEditFee && (
+                      <div>
+                        <label className="text-slate-400 block mb-1">Mensalidade (R$)</label>
+                        <input
+                          type="number"
+                          min={0}
+                          value={editingStudent.fee}
+                          onChange={(e) => setEditingStudent({ ...editingStudent, fee: Number(e.target.value) })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
+                        />
+                      </div>
+                    )}
                     <div>
-                      <label className="text-slate-400 block mb-1">Mensalidade (R$)</label>
-                      <input
-                        type="number"
-                        min={0}
-                        value={editingStudent.fee}
-                        onChange={(e) => setEditingStudent({ ...editingStudent, fee: Number(e.target.value) })}
-                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm"
-                      />
+                      <label className="text-slate-400 block mb-1">Pagamento</label>
+                      <select
+                        disabled={!canPromoFinance}
+                        value={editingStudent.paymentStatus}
+                        onChange={(e) => setEditingStudent({ ...editingStudent, paymentStatus: e.target.value })}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm disabled:opacity-50"
+                      >
+                        <option value="Em dia">Em dia</option>
+                        <option value="Aguardando aprovação">Aguardando aprovação</option>
+                        <option value="Pendente">Pendente</option>
+                        <option value="Vencido">Vencido</option>
+                      </select>
                     </div>
-                  )}
+                  </div>
                   <div>
                     <label className="text-slate-400 block mb-1">Endereço</label>
                     <input
@@ -4881,13 +4926,13 @@ export default function App() {
                   <AlertCircle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                   <div className="text-xs text-red-200 leading-relaxed">
                     <strong className="text-red-300 block">
-                      {isAwaitingApproval ? 'Aguardando autorização do pagamento' : 'Presença bloqueada por mensalidade'}
+                      {isAwaitingApproval ? 'Aguardando autorização do pagamento' : 'Mensalidade vencida — Presença bloqueada'}
                     </strong>
                     {fin.isDependent
                       ? `Aguardando regularização do titular (${fin.titular.name}).`
                       : isAwaitingApproval
                       ? `Pagamento em ${pendingMethod} registrado. Aguarde o administrador ou master autorizar a baixa para liberar as aulas.`
-                      : 'Efetue o pagamento via Pix/Cartão (baixa automática pelo banco/webhook) ou informe Dinheiro para autorização do admin/master.'}
+                      : 'Sua mensalidade venceu. Clique em "Pagar Mensalidade" abaixo para regularizar via Pix ou Dinheiro e liberar o tatame.'}
                   </div>
                 </div>
               )}
@@ -5040,7 +5085,9 @@ export default function App() {
                 <BeltVisual category={st.category} beltId={st.beltId} degrees={st.degrees} behavioral={st.behavioral} />
               </div>
 
-              <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
+              <div className={`bg-slate-900 border rounded-3xl p-4 space-y-3 ${
+                fin.paymentStatus === 'Vencido' ? 'border-red-500/50' : 'border-slate-800'
+              }`}>
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-xs text-slate-400">
@@ -5064,6 +5111,8 @@ export default function App() {
                   <span className={`px-3 py-1 rounded-full text-xs font-bold ${
                     fin.paymentStatus === 'Em dia'
                       ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
+                      : fin.paymentStatus === 'Vencido'
+                      ? 'bg-red-500/20 text-red-300 border border-red-500/40'
                       : isAwaitingApproval
                       ? 'bg-blue-500/15 text-blue-300 border border-blue-500/30'
                       : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
@@ -5089,7 +5138,11 @@ export default function App() {
                       setPayModalStep('choose');
                       setShowPixModal(true);
                     }}
-                    className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg"
+                    className={`w-full py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 transition shadow-lg ${
+                      fin.paymentStatus === 'Vencido'
+                        ? 'bg-red-500 hover:bg-red-400 text-white'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                    }`}
                   >
                     <DollarSign className="w-4 h-4" /> Pagar Mensalidade (R$ {fin.chargeAmount},00)
                   </button>
@@ -6025,7 +6078,7 @@ export default function App() {
     .filter(s => {
       const stStatus = getEffectiveFinancialState(s, students, config.dueToleranceDays).paymentStatus;
       if (financeFilter === 'aguardando') return s.familyRole !== 'dependente' && stStatus === 'Aguardando aprovação';
-      if (financeFilter === 'pendente') return s.familyRole !== 'dependente' && stStatus === 'Pendente';
+      if (financeFilter === 'pendente') return s.familyRole !== 'dependente' && (stStatus === 'Pendente' || stStatus === 'Vencido');
       if (financeFilter === 'em_dia') return stStatus === 'Em dia';
       return true;
     })
@@ -6034,8 +6087,8 @@ export default function App() {
       if (b.familyRole === 'dependente' && a.familyRole !== 'dependente') return -1;
       const statusA = getEffectiveFinancialState(a, students, config.dueToleranceDays).paymentStatus;
       const statusB = getEffectiveFinancialState(b, students, config.dueToleranceDays).paymentStatus;
-      const order = { 'Aguardando aprovação': 0, 'Pendente': 1, 'Em dia': 2 };
-      return (order[statusA] ?? 1) - (order[statusB] ?? 1);
+      const order = { 'Vencido': 0, 'Aguardando aprovação': 1, 'Pendente': 2, 'Em dia': 3 };
+      return (order[statusA] ?? 2) - (order[statusB] ?? 2);
     });
 
   const creditCalcPreview = creditModalStudent
@@ -6711,6 +6764,10 @@ export default function App() {
                   editingStudent.paymentStatus === 'Em dia'
                     ? (editingStudent.paidCompetence || currentCompetence)
                     : '';
+                const nextLastPaidDate =
+                  editingStudent.paymentStatus === 'Em dia'
+                    ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10))
+                    : '';
                 await saveStudent(
                   {
                     ...editingStudent,
@@ -6720,7 +6777,8 @@ export default function App() {
                     classesInCurrentDegree: Number(editingStudent.classesInCurrentDegree) || 0,
                     fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
                     dueDay: Number(editingStudent.dueDay) || 5,
-                    paidCompetence: nextPaidComp
+                    paidCompetence: nextPaidComp,
+                    lastPaidDate: nextLastPaidDate
                   },
                   {
                     type: 'EDICAO_ALUNO',
@@ -6906,6 +6964,7 @@ export default function App() {
                       <option value="Em dia">Em dia</option>
                       <option value="Aguardando aprovação">Aguardando aprovação</option>
                       <option value="Pendente">Pendente</option>
+                      <option value="Vencido">Vencido</option>
                     </select>
                   </div>
                   <div>
@@ -8170,10 +8229,7 @@ export default function App() {
                         return (
                           <div
                             key={st.id}
-                            onClick={() => {
-                              setEditingStudent({ ...st });
-                              setConfirmDelete(false);
-                            }}
+                            onClick={() => openAdminStudentFicha(st)}
                             className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 cursor-pointer hover:border-amber-500/40 transition"
                           >
                             <div className="flex items-center gap-3">
@@ -8199,7 +8255,7 @@ export default function App() {
                                   )}
                                   {fin.isBlocked && (
                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300 shrink-0">
-                                      Inativo
+                                      {fin.isOverdue ? 'Vencido' : 'Inativo'}
                                     </span>
                                   )}
                                   {readyForBlue && (
@@ -8224,8 +8280,7 @@ export default function App() {
                                 title="Editar ou excluir aluno"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setEditingStudent({ ...st });
-                                  setConfirmDelete(false);
+                                  openAdminStudentFicha(st);
                                 }}
                                 className="p-2 rounded-xl bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-300 transition shrink-0"
                               >
@@ -8455,10 +8510,7 @@ export default function App() {
                 return (
                   <div
                     key={st.id}
-                    onClick={() => {
-                      setEditingStudent({ ...st });
-                      setConfirmDelete(false);
-                    }}
+                    onClick={() => openAdminStudentFicha(st)}
                     className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 cursor-pointer hover:border-amber-500/40 transition"
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -8490,7 +8542,7 @@ export default function App() {
                             )}
                             {fin.isBlocked && (
                               <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold shrink-0">
-                                Inativo
+                                {fin.isOverdue ? 'Vencido' : 'Inativo'}
                               </span>
                             )}
                           </div>
@@ -8511,8 +8563,7 @@ export default function App() {
                           title="Editar ou excluir aluno"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setEditingStudent({ ...st });
-                            setConfirmDelete(false);
+                            openAdminStudentFicha(st);
                           }}
                           className="p-2 rounded-xl bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-300 transition"
                         >
@@ -8523,7 +8574,7 @@ export default function App() {
 
                     <div className="flex flex-wrap gap-2 pt-1" onClick={(e) => e.stopPropagation()}>
                       <button
-                        onClick={() => { setEditingStudent({ ...st }); setConfirmDelete(false); }}
+                        onClick={() => openAdminStudentFicha(st)}
                         className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
                       >
                         Abrir Ficha do Aluno
@@ -8604,7 +8655,7 @@ export default function App() {
               {[
                 { id: 'todos', label: 'Todos' },
                 { id: 'aguardando', label: 'Aguardando autorização' },
-                { id: 'pendente', label: 'Pendentes' },
+                { id: 'pendente', label: 'Pendentes / Vencidos' },
                 { id: 'em_dia', label: 'Em dia' }
               ].map(f => (
                 <button
@@ -8712,6 +8763,8 @@ export default function App() {
                     className={`rounded-2xl p-3.5 flex items-center justify-between gap-2 border ${
                       isWaiting
                         ? 'bg-blue-950/30 border-blue-500/40'
+                        : fin.paymentStatus === 'Vencido'
+                        ? 'bg-red-950/20 border-red-500/40'
                         : 'bg-slate-900 border-slate-800'
                     }`}
                   >
@@ -8746,9 +8799,9 @@ export default function App() {
                               Aguardando autorização • {waitMethod}
                             </span>
                           )}
-                          {fin.isBlocked && (
-                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 font-bold">
-                              Inativo
+                          {fin.paymentStatus === 'Vencido' && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-500/20 text-red-300 border border-red-500/40 font-bold">
+                              Vencido
                             </span>
                           )}
                         </div>
@@ -8783,6 +8836,7 @@ export default function App() {
                               ...st,
                               paymentStatus: 'Pendente',
                               paidCompetence: '',
+                              lastPaidDate: '',
                               pendingPaymentMethod: '',
                               lastPaymentMethod: ''
                             },
@@ -9426,6 +9480,10 @@ export default function App() {
                 editingStudent.paymentStatus === 'Em dia'
                   ? (editingStudent.paidCompetence || currentCompetence)
                   : '';
+              const nextLastPaidDate =
+                editingStudent.paymentStatus === 'Em dia'
+                  ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10))
+                  : '';
               const previousStudent = studentsRef.current.find(s => s.id === editingStudent.id);
               const beltChanged = previousStudent && previousStudent.beltId !== editingStudent.beltId;
               const logDesc = beltChanged
@@ -9442,7 +9500,7 @@ export default function App() {
                   monthsInBelt: Number(editingStudent.monthsInBelt) || 0,
                   fee: editingStudent.familyRole === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
                   creditBalance: editingStudent.familyRole === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
-                  lastPaidDate: editingStudent.lastPaidDate || '',
+                  lastPaidDate: nextLastPaidDate,
                   lastPaidAmount: editingStudent.lastPaidAmount === '' || editingStudent.lastPaidAmount === undefined
                     ? ''
                     : Math.max(0, Number(editingStudent.lastPaidAmount) || 0),
@@ -9714,6 +9772,7 @@ export default function App() {
                     <option value="Em dia">Em dia</option>
                     <option value="Aguardando aprovação">Aguardando aprovação</option>
                     <option value="Pendente">Pendente</option>
+                    <option value="Vencido">Vencido</option>
                   </select>
                 </div>
                 <div>
