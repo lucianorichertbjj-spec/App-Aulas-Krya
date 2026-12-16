@@ -135,6 +135,65 @@ const KIDS_BELTS = [
 ];
 
 // =========================================================================
+// CÁLCULO AUTOMÁTICO DE PLANO FAMILIAR (ADULTOS + KIDS)
+// =========================================================================
+function calculateFamilyPlanPricing({ adults = 0, kids = 0, adultFee = 200, kidsFee = 185, planId = '' }) {
+  const a = Math.max(0, Number(adults) || 0);
+  const k = Math.max(0, Number(kids) || 0);
+  const totalPeople = a + k;
+  const uAdult = Math.max(0, Number(adultFee) || 200);
+  const uKids = Math.max(0, Number(kidsFee) || 185);
+  const standaloneTotal = a * uAdult + k * uKids;
+
+  if (totalPeople <= 0) {
+    return { adults: 0, kids: 0, totalPeople: 0, standaloneTotal: 0, finalFee: 0, discountAmount: 0, label: 'Plano Familiar' };
+  }
+
+  let matchedPlanId = planId || '';
+  let finalFee = null;
+
+  if (a === 0 && k === 2) { matchedPlanId = '2k'; finalFee = 340; }
+  else if (a === 1 && k === 1) { matchedPlanId = '1a_1k'; finalFee = 350; }
+  else if (a === 2 && k === 0) { matchedPlanId = '2a'; finalFee = 360; }
+  else if (a === 1 && k === 2) { matchedPlanId = '3p'; finalFee = 500; }
+  else if (a === 2 && k === 2) { matchedPlanId = '2a_2k'; finalFee = 650; }
+  else if (totalPeople === 3 && (!planId || planId === '3p')) { matchedPlanId = '3p'; finalFee = 500; }
+
+  if (finalFee === null) {
+    const pct = totalPeople === 2 ? 0.10 : totalPeople === 3 ? 0.12 : 0.15;
+    const discounted = standaloneTotal * (1 - pct);
+    const roundedTo5 = Math.round(discounted / 5) * 5;
+    finalFee = Math.min(Math.max(5, standaloneTotal - 5), Math.max(5, roundedTo5));
+  }
+
+  const parts = [];
+  if (a > 0) parts.push(`${a} ${a === 1 ? 'Adulto' : 'Adultos'}`);
+  if (k > 0) parts.push(`${k} ${k === 1 ? 'Kid' : 'Kids'}`);
+
+  return {
+    adults: a,
+    kids: k,
+    totalPeople,
+    planId: matchedPlanId || `custom_${a}a_${k}k`,
+    standaloneTotal,
+    finalFee,
+    discountAmount: Math.max(0, standaloneTotal - finalFee),
+    label: `Plano Familiar (${parts.join(' + ')} • ${totalPeople} ${totalPeople === 1 ? 'pessoa' : 'pessoas'})`
+  };
+}
+
+function deriveCountsFromPlanId(planId = '', fallbackCategory = 'Adultos (16+)') {
+  if (planId === '2k') return { adults: 0, kids: 2 };
+  if (planId === '1a_1k') return { adults: 1, kids: 1 };
+  if (planId === '2a') return { adults: 2, kids: 0 };
+  if (planId === '3p') return { adults: 1, kids: 2 };
+  if (planId === '2a_2k') return { adults: 2, kids: 2 };
+  const m = String(planId).match(/^custom_(\d+)a_(\d+)k$/);
+  if (m) return { adults: Number(m[1]) || 0, kids: Number(m[2]) || 0 };
+  return fallbackCategory === 'Adultos (16+)' ? { adults: 1, kids: 1 } : { adults: 0, kids: 2 };
+}
+
+// =========================================================================
 // UTILITÁRIOS, ORDENAÇÃO DE HORÁRIOS E DATAS DE TREINO
 // =========================================================================
 function parseTimeToMinutes(timeStr = '00:00') {
@@ -752,6 +811,60 @@ function BeltVisual({ category, beltId, degrees = 0, behavioral = {} }) {
 }
 
 // =========================================================================
+// COMPONENTE DE CALCULADORA AUTOMÁTICA DE PLANO FAMILIAR
+// =========================================================================
+function FamilyCalculatorBox({ adults, kids, onChangeAdults, onChangeKids, adultFee, kidsFee }) {
+  const calc = calculateFamilyPlanPricing({ adults, kids, adultFee, kidsFee });
+  return (
+    <div className="bg-slate-950 border border-amber-500/30 rounded-2xl p-3 space-y-2.5 text-xs">
+      <div className="font-bold text-amber-300">Calcular Plano Familiar por Quantidade</div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-2 flex items-center justify-between">
+          <div>
+            <div className="font-bold text-white">Adultos</div>
+            <div className="text-[10px] text-slate-400">R$ {adultFee},00</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => onChangeAdults(Math.max(0, adults - 1))} className="w-6 h-6 rounded-lg bg-slate-800 font-black text-amber-300">-</button>
+            <span className="font-mono font-bold text-sm w-4 text-center">{adults}</span>
+            <button type="button" onClick={() => onChangeAdults(Math.min(10, adults + 1))} className="w-6 h-6 rounded-lg bg-slate-800 font-black text-emerald-400">+</button>
+          </div>
+        </div>
+
+        <div className="bg-slate-900 border border-slate-800 rounded-xl p-2 flex items-center justify-between">
+          <div>
+            <div className="font-bold text-white">Kids</div>
+            <div className="text-[10px] text-slate-400">R$ {kidsFee},00</div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button type="button" onClick={() => onChangeKids(Math.max(0, kids - 1))} className="w-6 h-6 rounded-lg bg-slate-800 font-black text-amber-300">-</button>
+            <span className="font-mono font-bold text-sm w-4 text-center">{kids}</span>
+            <button type="button" onClick={() => onChangeKids(Math.min(10, kids + 1))} className="w-6 h-6 rounded-lg bg-slate-800 font-black text-emerald-400">+</button>
+          </div>
+        </div>
+      </div>
+
+      {calc.totalPeople > 0 ? (
+        <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-2.5 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="font-bold text-white truncate">{calc.label}</div>
+            <div className="text-[11px] text-slate-400">
+              Avulso: <span className="line-through">R$ {calc.standaloneTotal},00</span> • Economia: <strong className="text-emerald-400">R$ {calc.discountAmount},00</strong>
+            </div>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-[10px] text-slate-400">Total Mensal</div>
+            <div className="text-base font-black text-emerald-400">R$ {calc.finalFee},00</div>
+          </div>
+        </div>
+      ) : (
+        <div className="text-[11px] text-amber-300">Selecione pelo menos 1 adulto ou 1 kid.</div>
+      )}
+    </div>
+  );
+}
+
+// =========================================================================
 // APLICAÇÃO PRINCIPAL
 // =========================================================================
 export default function App() {
@@ -877,7 +990,8 @@ export default function App() {
   const [compDueDay, setCompDueDay] = useState(5);
   const [compPhoto, setCompPhoto] = useState('');
   const [compWantFamily, setCompWantFamily] = useState(false);
-  const [compFamilyPlanId, setCompFamilyPlanId] = useState('2k');
+  const [compFamilyAdults, setCompFamilyAdults] = useState(1);
+  const [compFamilyKids, setCompFamilyKids] = useState(2);
   const [compFamilyMembers, setCompFamilyMembers] = useState('');
   const [compAcceptedTerms, setCompAcceptedTerms] = useState(false);
 
@@ -893,7 +1007,8 @@ export default function App() {
   const [savingRetroTerm, setSavingRetroTerm] = useState(false);
 
   const [showFamilyReqModal, setShowFamilyReqModal] = useState(false);
-  const [reqFamilyPlanId, setReqFamilyPlanId] = useState('2k');
+  const [reqFamilyAdults, setReqFamilyAdults] = useState(1);
+  const [reqFamilyKids, setReqFamilyKids] = useState(2);
   const [reqFamilyMembers, setReqFamilyMembers] = useState('');
   const [showPassModal, setShowPassModal] = useState(false);
   const [newStudentPass, setNewStudentPass] = useState('');
@@ -1406,8 +1521,14 @@ export default function App() {
 
   const openAdminStudentFicha = (targetStudent) => {
     const eff = getEffectiveFinancialState(targetStudent, students, config.dueToleranceDays);
+    const counts = deriveCountsFromPlanId(targetStudent.familyPlanId, targetStudent.category);
     pushNavState({ modal: 'student', id: targetStudent.id });
-    setEditingStudent({ ...targetStudent, paymentStatus: eff.paymentStatus });
+    setEditingStudent({
+      ...targetStudent,
+      paymentStatus: eff.paymentStatus,
+      familyAdults: targetStudent.familyAdults ?? counts.adults,
+      familyKids: targetStudent.familyKids ?? counts.kids
+    });
     setConfirmDelete(false);
   };
 
@@ -1421,7 +1542,7 @@ export default function App() {
       guardianCpf: '', guardianRg: '', guardianPhone: '', studentConductAgreed: true, hasSpecialCondition: false, specialConditionDesc: '',
       medicalReportPhoto: '', medicalReportDeadlineMs: null, address: 'Porto Alegre, RS', dueDay: 5, fee: config.adultFee,
       creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '',
-      lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '', familyTitularId: '', familyMembersNote: '',
+      lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '', familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
       familyRequest: null, pendingCheckin: null, attendanceHistory: [], referredByCode: (pr.referredByCode || '').trim().toUpperCase(),
       isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: ''
     };
@@ -1526,7 +1647,8 @@ export default function App() {
     const isMinor = age < 18;
     if (isMinor && (!compGuardianName.trim() || !isValidCpfInput(compGuardianCpf) || !isValidRgInput(compGuardianRg) || !compGuardianPhone.trim() || !compStudentConductAgreed)) return;
     if (compHasSpecialCondition && !compSpecialConditionDesc.trim()) return;
-    if (compWantFamily && !compFamilyMembers.trim()) return;
+    const calcFamily = calculateFamilyPlanPricing({ adults: compFamilyAdults, kids: compFamilyKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
+    if (compWantFamily && (calcFamily.totalPeople <= 0 || !compFamilyMembers.trim())) return;
 
     const pr = preRegs.find(p => p.token === activePreRegToken) || urlPreRegFallback || (activePreRegToken ? { token: activePreRegToken, name: compName, phone: compPhone, email: compEmail, referredByCode: compReferredByCode, used: false } : null);
     if (!pr || isPreRegUsed(pr.used) || submittingPreReg) return;
@@ -1557,7 +1679,8 @@ export default function App() {
         address: `${compAddress}${compNumber ? ', nº ' + compNumber : ''}`, dueDay: Number(compDueDay), fee,
         creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '',
         pendingPaymentMethod: '', lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '',
-        familyTitularId: '', familyMembersNote: '', familyRequest: compWantFamily ? { planId: compFamilyPlanId, membersText: compFamilyMembers.trim(), status: 'pending' } : null,
+        familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
+        familyRequest: compWantFamily ? { planId: calcFamily.planId, adults: compFamilyAdults, kids: compFamilyKids, calculatedFee: calcFamily.finalFee, membersText: compFamilyMembers.trim(), status: 'pending' } : null,
         referredByCode: cleanRefCode,
         pendingCheckin: null, attendanceHistory: [], isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS },
         termsAccepted: true, termsAcceptedAt: new Date(nowMs).toLocaleString('pt-BR'), termsAcceptedIso: new Date(nowMs).toISOString(),
@@ -1566,7 +1689,7 @@ export default function App() {
 
       await saveStudent(newStudent, {
         type: 'CADASTRO_ALUNO',
-        description: `concluiu o cadastro do aluno ${newStudent.name} (${newStudent.code})${cleanRefCode ? ` [Indicado por ${cleanRefCode}]` : ''}${compWantFamily ? ` [Solicitou Plano Familiar: ${compFamilyMembers.trim()}]` : ''}`
+        description: `concluiu o cadastro do aluno ${newStudent.name} (${newStudent.code})${cleanRefCode ? ` [Indicado por ${cleanRefCode}]` : ''}${compWantFamily ? ` [Solicitou ${calcFamily.label} — R$ ${calcFamily.finalFee},00: ${compFamilyMembers.trim()}]` : ''}`
       });
       await savePreReg({ ...pr, name: finalName, phone: finalPhone, email: finalEmail, referredByCode: cleanRefCode, used: true, generatedCode: code });
       setCompletedCredentials({ name: newStudent.name, phone: newStudent.phone, guardianPhone: newStudent.guardianPhone, isMinor, code, password: generatedPass, studentId: newStudent.id });
@@ -1773,6 +1896,14 @@ export default function App() {
 
       {editingStudent && (() => {
         const isEditingOwnAdminProfile = Boolean(isAnyAdminSession && currentStudent?.id === editingStudent.id);
+        const editCalcFamily = calculateFamilyPlanPricing({
+          adults: editingStudent.familyAdults ?? 0,
+          kids: editingStudent.familyKids ?? 0,
+          adultFee: config.adultFee,
+          kidsFee: config.kidsFee,
+          planId: editingStudent.familyPlanId
+        });
+
         return (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
             <form
@@ -1802,7 +1933,9 @@ export default function App() {
                     classesInCurrentDegree: lockedClasses,
                     familyRole: roleFam,
                     familyTitularId: titularId,
-                    familyPlanId: roleFam === 'titular' ? (editingStudent.familyPlanId || '2k') : '',
+                    familyAdults: roleFam === 'titular' ? (Number(editingStudent.familyAdults) || 0) : 0,
+                    familyKids: roleFam === 'titular' ? (Number(editingStudent.familyKids) || 0) : 0,
+                    familyPlanId: roleFam === 'titular' ? editCalcFamily.planId : '',
                     fee: roleFam === 'dependente' ? 0 : (Number(editingStudent.fee) || 0),
                     creditBalance: roleFam === 'dependente' ? 0 : Math.max(0, Number(editingStudent.creditBalance) || 0),
                     dueDay: Number(editingStudent.dueDay) || 5,
@@ -1829,50 +1962,57 @@ export default function App() {
                 </div>
               )}
 
-              {editingStudent.familyRequest?.status === 'pending' && (
-                <div className="bg-blue-950/60 border border-blue-500/40 rounded-2xl p-3 space-y-2 text-xs">
-                  <div className="font-bold text-blue-300">Solicitação de Plano Familiar Pendente</div>
-                  <div className="text-slate-200">
-                    Combo: <strong>{getFamilyPlanById(editingStudent.familyRequest.planId)?.name || editingStudent.familyRequest.planId}</strong>
+              {editingStudent.familyRequest?.status === 'pending' && (() => {
+                const reqCounts = deriveCountsFromPlanId(editingStudent.familyRequest.planId, editingStudent.category);
+                const reqAdults = editingStudent.familyRequest.adults ?? reqCounts.adults;
+                const reqKids = editingStudent.familyRequest.kids ?? reqCounts.kids;
+                const reqCalc = calculateFamilyPlanPricing({ adults: reqAdults, kids: reqKids, adultFee: config.adultFee, kidsFee: config.kidsFee, planId: editingStudent.familyRequest.planId });
+                return (
+                  <div className="bg-blue-950/60 border border-blue-500/40 rounded-2xl p-3 space-y-2 text-xs">
+                    <div className="font-bold text-blue-300">Solicitação de Plano Familiar Pendente</div>
+                    <div className="text-slate-200">
+                      Formação: <strong>{reqCalc.label}</strong> — <strong className="text-emerald-400">R$ {reqCalc.finalFee},00</strong>
+                    </div>
+                    <div className="text-slate-300">
+                      Irmão / Familiares: <strong>{editingStudent.familyRequest.membersText}</strong>
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = {
+                            ...editingStudent,
+                            familyRole: 'titular',
+                            familyPlanId: reqCalc.planId,
+                            familyAdults: reqAdults,
+                            familyKids: reqKids,
+                            familyMembersNote: editingStudent.familyRequest.membersText,
+                            fee: reqCalc.finalFee,
+                            familyRequest: null
+                          };
+                          setEditingStudent(updated);
+                          await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `aprovou o ${reqCalc.label} (R$ ${reqCalc.finalFee},00) de ${editingStudent.name} (${editingStudent.code})` });
+                          notifyInfoToast('Plano Familiar aprovado!');
+                        }}
+                        className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black"
+                      >
+                        Aprovar Plano (R$ {reqCalc.finalFee},00)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const updated = { ...editingStudent, familyRequest: null };
+                          setEditingStudent(updated);
+                          await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `recusou o Plano Familiar de ${editingStudent.name} (${editingStudent.code})` });
+                        }}
+                        className="px-3 py-2 rounded-xl bg-red-950/70 text-red-300 font-bold"
+                      >
+                        Recusar
+                      </button>
+                    </div>
                   </div>
-                  <div className="text-slate-300">
-                    Irmão / Familiares: <strong>{editingStudent.familyRequest.membersText}</strong>
-                  </div>
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const plan = getFamilyPlanById(editingStudent.familyRequest.planId);
-                        const updated = {
-                          ...editingStudent,
-                          familyRole: 'titular',
-                          familyPlanId: plan?.id || editingStudent.familyRequest.planId,
-                          familyMembersNote: editingStudent.familyRequest.membersText,
-                          fee: plan?.fee || editingStudent.fee,
-                          familyRequest: null
-                        };
-                        setEditingStudent(updated);
-                        await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `aprovou o Plano Familiar (${plan?.name || 'Combo'}) de ${editingStudent.name} (${editingStudent.code})` });
-                        notifyInfoToast('Plano Familiar aprovado!');
-                      }}
-                      className="flex-1 py-2 rounded-xl bg-emerald-500 text-slate-950 font-black"
-                    >
-                      Aprovar Plano
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const updated = { ...editingStudent, familyRequest: null };
-                        setEditingStudent(updated);
-                        await saveStudent(updated, { type: 'PLANO_FAMILIAR', description: `recusou o Plano Familiar de ${editingStudent.name} (${editingStudent.code})` });
-                      }}
-                      className="px-3 py-2 rounded-xl bg-red-950/70 text-red-300 font-bold"
-                    >
-                      Recusar
-                    </button>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3 space-y-2 text-xs">
                 <div className="font-bold text-amber-300">Vínculo Familiar & Responsável pelo Pagamento</div>
@@ -1883,14 +2023,16 @@ export default function App() {
                     onChange={(e) => {
                       const nextRole = e.target.value;
                       if (nextRole === 'titular') {
-                        const plan = getFamilyPlanById(editingStudent.familyPlanId || '2k') || FAMILY_PLANS[0];
-                        setEditingStudent({ ...editingStudent, familyRole: 'titular', familyTitularId: '', familyPlanId: plan.id, fee: plan.fee });
+                        const initAdults = editingStudent.familyAdults ?? 1;
+                        const initKids = editingStudent.familyKids ?? 2;
+                        const calc = calculateFamilyPlanPricing({ adults: initAdults, kids: initKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
+                        setEditingStudent({ ...editingStudent, familyRole: 'titular', familyTitularId: '', familyAdults: initAdults, familyKids: initKids, familyPlanId: calc.planId, fee: calc.finalFee });
                       } else if (nextRole === 'dependente') {
                         const firstOther = students.find(s => s.id !== editingStudent.id);
                         setEditingStudent({ ...editingStudent, familyRole: 'dependente', familyTitularId: editingStudent.familyTitularId || firstOther?.id || '', fee: 0 });
                       } else {
                         const defaultFee = editingStudent.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
-                        setEditingStudent({ ...editingStudent, familyRole: 'individual', familyTitularId: '', familyPlanId: '', fee: defaultFee });
+                        setEditingStudent({ ...editingStudent, familyRole: 'individual', familyTitularId: '', familyPlanId: '', familyAdults: 0, familyKids: 0, fee: defaultFee });
                       }
                     }}
                     className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
@@ -1902,19 +2044,22 @@ export default function App() {
                 </div>
 
                 {(editingStudent.familyRole || 'individual') === 'titular' && (
-                  <div>
-                    <label className="text-slate-400 block mb-1">Combo Familiar</label>
-                    <select
-                      value={editingStudent.familyPlanId || '2k'}
-                      onChange={(e) => {
-                        const plan = getFamilyPlanById(e.target.value);
-                        setEditingStudent({ ...editingStudent, familyPlanId: e.target.value, fee: plan ? plan.fee : editingStudent.fee });
-                      }}
-                      className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm"
-                    >
-                      {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
-                    </select>
-                  </div>
+                  <FamilyCalculatorBox
+                    adults={editingStudent.familyAdults ?? 0}
+                    kids={editingStudent.familyKids ?? 0}
+                    adultFee={config.adultFee}
+                    kidsFee={config.kidsFee}
+                    onChangeAdults={(nextA) => {
+                      const nextK = editingStudent.familyKids ?? 0;
+                      const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
+                      setEditingStudent({ ...editingStudent, familyAdults: nextA, familyPlanId: calc.planId, fee: calc.totalPeople > 0 ? calc.finalFee : editingStudent.fee });
+                    }}
+                    onChangeKids={(nextK) => {
+                      const nextA = editingStudent.familyAdults ?? 0;
+                      const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
+                      setEditingStudent({ ...editingStudent, familyKids: nextK, familyPlanId: calc.planId, fee: calc.totalPeople > 0 ? calc.finalFee : editingStudent.fee });
+                    }}
+                  />
                 )}
 
                 {(editingStudent.familyRole || 'individual') === 'dependente' && (
@@ -2195,7 +2340,8 @@ export default function App() {
     const previewCat = previewAge !== null ? getCategoryFromAge(previewAge, compBirth) : 'Preencha a data de nascimento';
     const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
     const isMinor = previewAge !== null && previewAge < 18;
-    const allRequiredFilled = Boolean(compName.trim() && compPhone.trim() && compEmail.trim() && compBirth && previewAge !== null && compAddress.trim() && compNumber.trim() && compAcceptedTerms && (!isMinor || (compGuardianName.trim() && isValidCpfInput(compGuardianCpf) && isValidRgInput(compGuardianRg) && compGuardianPhone.trim() && compStudentConductAgreed)) && (!compHasSpecialCondition || compSpecialConditionDesc.trim()) && (!compWantFamily || compFamilyMembers.trim()));
+    const calcFamily = calculateFamilyPlanPricing({ adults: compFamilyAdults, kids: compFamilyKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
+    const allRequiredFilled = Boolean(compName.trim() && compPhone.trim() && compEmail.trim() && compBirth && previewAge !== null && compAddress.trim() && compNumber.trim() && compAcceptedTerms && (!isMinor || (compGuardianName.trim() && isValidCpfInput(compGuardianCpf) && isValidRgInput(compGuardianRg) && compGuardianPhone.trim() && compStudentConductAgreed)) && (!compHasSpecialCondition || compSpecialConditionDesc.trim()) && (!compWantFamily || (calcFamily.totalPeople > 0 && compFamilyMembers.trim())));
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
@@ -2288,16 +2434,21 @@ export default function App() {
                 ))}
               </div>
 
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2 text-xs">
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2.5 text-xs">
                 <label className="flex items-center gap-2 font-bold text-amber-300 cursor-pointer">
                   <input type="checkbox" checked={compWantFamily} onChange={(e) => setCompWantFamily(e.target.checked)} className="rounded accent-amber-500" />
                   Quero solicitar Plano Familiar (irmãos / família)
                 </label>
                 {compWantFamily && (
                   <div className="space-y-2 pt-1">
-                    <select value={compFamilyPlanId} onChange={(e) => setCompFamilyPlanId(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs">
-                      {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
-                    </select>
+                    <FamilyCalculatorBox
+                      adults={compFamilyAdults}
+                      kids={compFamilyKids}
+                      onChangeAdults={setCompFamilyAdults}
+                      onChangeKids={setCompFamilyKids}
+                      adultFee={config.adultFee}
+                      kidsFee={config.kidsFee}
+                    />
                     <input type="text" required={compWantFamily} placeholder="Nome do irmão / familiares *" value={compFamilyMembers} onChange={(e) => setCompFamilyMembers(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" />
                   </div>
                 )}
@@ -2501,6 +2652,7 @@ export default function App() {
     const filteredTeamMembers = teamMembers.filter(entry => normalizeSearchText(entry.data.name).includes(teamSearchNorm));
     const oneTimeDiscountPreview = calculateOneTimeReferralDiscount(st.fee || (isAdultBelt ? config.adultFee : config.kidsFee));
     const referralsList = Array.isArray(st.referralsSent) ? st.referralsSent : [];
+    const reqModalCalc = calculateFamilyPlanPricing({ adults: reqFamilyAdults, kids: reqFamilyKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
 
     const renderStudentScheduleSelector = () => (
       <div className="bg-slate-900 border-2 border-amber-500/40 rounded-3xl p-4 space-y-3">
@@ -2850,7 +3002,18 @@ export default function App() {
                 )}
 
                 {(!st.familyRole || st.familyRole === 'individual') && st.familyRequest?.status !== 'pending' && (
-                  <button onClick={() => { pushNavState({ modal: 'family' }); setReqFamilyPlanId('2k'); setReqFamilyMembers(''); setShowFamilyReqModal(true); }} className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold">Solicitar Plano Familiar</button>
+                  <button
+                    onClick={() => {
+                      pushNavState({ modal: 'family' });
+                      setReqFamilyAdults(1);
+                      setReqFamilyKids(2);
+                      setReqFamilyMembers('');
+                      setShowFamilyReqModal(true);
+                    }}
+                    className="w-full py-2 rounded-xl bg-slate-800 text-amber-300 text-xs font-bold"
+                  >
+                    Solicitar Plano Familiar
+                  </button>
                 )}
               </div>
             </>
@@ -3003,16 +3166,43 @@ export default function App() {
         )}
 
         {showFamilyReqModal && (
-          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50">
-            <form onSubmit={async (e) => { e.preventDefault(); await saveStudent({ ...st, familyRequest: { planId: reqFamilyPlanId, membersText: reqFamilyMembers.trim(), status: 'pending' } }, { type: 'PLANO_FAMILIAR', description: `solicitou Plano Familiar (${getFamilyPlanById(reqFamilyPlanId)?.name || reqFamilyPlanId}) para: ${reqFamilyMembers.trim()}` }); setShowFamilyReqModal(false); notifyInfoToast('Solicitação de Plano Familiar enviada!'); }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3">
+          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (reqModalCalc.totalPeople <= 0) { notifySyncError('Escolha ao menos 1 adulto ou 1 kid.'); return; }
+                await saveStudent(
+                  {
+                    ...st,
+                    familyRequest: {
+                      planId: reqModalCalc.planId,
+                      adults: reqFamilyAdults,
+                      kids: reqFamilyKids,
+                      calculatedFee: reqModalCalc.finalFee,
+                      membersText: reqFamilyMembers.trim(),
+                      status: 'pending'
+                    }
+                  },
+                  { type: 'PLANO_FAMILIAR', description: `solicitou ${reqModalCalc.label} (R$ ${reqModalCalc.finalFee},00) para: ${reqFamilyMembers.trim()}` }
+                );
+                setShowFamilyReqModal(false);
+                notifyInfoToast('Solicitação de Plano Familiar enviada!');
+              }}
+              className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto"
+            >
               <h3 className="font-bold text-base text-amber-400">Solicitar Plano Familiar</h3>
-              <select value={reqFamilyPlanId} onChange={(e) => setReqFamilyPlanId(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm">
-                {FAMILY_PLANS.map(p => <option key={p.id} value={p.id}>{p.name} — R$ {p.fee},00</option>)}
-              </select>
-              <input type="text" required placeholder="Nome do irmão / familiares" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
+              <FamilyCalculatorBox
+                adults={reqFamilyAdults}
+                kids={reqFamilyKids}
+                onChangeAdults={setReqFamilyAdults}
+                onChangeKids={setReqFamilyKids}
+                adultFee={config.adultFee}
+                kidsFee={config.kidsFee}
+              />
+              <input type="text" required placeholder="Nome do cônjuge / irmãos / familiares *" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
                 <button type="button" onClick={() => setShowFamilyReqModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
-                <button type="submit" className="flex-1 py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Enviar</button>
+                <button type="submit" disabled={reqModalCalc.totalPeople <= 0} className="flex-1 py-2.5 rounded-xl bg-amber-500 disabled:opacity-40 text-slate-950 text-xs font-bold">Enviar (R$ {reqModalCalc.finalFee},00)</button>
               </div>
             </form>
           </div>
@@ -3401,14 +3591,32 @@ export default function App() {
               {adminView === 'financeiro' && (
                 <div className="space-y-2.5">
                   {familyRequests.map(reqSt => {
-                    const reqPlan = getFamilyPlanById(reqSt.familyRequest?.planId);
+                    const reqCounts = deriveCountsFromPlanId(reqSt.familyRequest?.planId, reqSt.category);
+                    const reqAdults = reqSt.familyRequest?.adults ?? reqCounts.adults;
+                    const reqKids = reqSt.familyRequest?.kids ?? reqCounts.kids;
+                    const reqCalc = calculateFamilyPlanPricing({ adults: reqAdults, kids: reqKids, adultFee: config.adultFee, kidsFee: config.kidsFee, planId: reqSt.familyRequest?.planId });
                     return (
                       <div key={`fam_${reqSt.id}`} className="bg-blue-950/50 border border-blue-500/40 rounded-2xl p-3.5 space-y-2">
                         <div className="font-bold text-sm text-blue-200">Plano Familiar • {reqSt.name}</div>
-                        <div className="text-xs text-slate-300">Combo: <strong>{reqPlan?.name || reqSt.familyRequest?.planId}</strong> — R$ {reqPlan?.fee || reqSt.fee},00</div>
+                        <div className="text-xs text-slate-300">Formação: <strong>{reqCalc.label}</strong> — <strong className="text-emerald-400">R$ {reqCalc.finalFee},00</strong></div>
                         <div className="text-xs text-amber-300">Irmão / Familiares: {reqSt.familyRequest?.membersText}</div>
                         <div className="flex gap-2 pt-1">
-                          <button type="button" onClick={() => saveStudent({ ...reqSt, familyRole: 'titular', familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId, familyMembersNote: reqSt.familyRequest?.membersText, fee: reqPlan?.fee || reqSt.fee, familyRequest: null }, { type: 'PLANO_FAMILIAR', description: `aprovou Plano Familiar de ${reqSt.name} (${reqSt.code})` })} className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black">Aprovar Plano</button>
+                          <button
+                            type="button"
+                            onClick={() => saveStudent({
+                              ...reqSt,
+                              familyRole: 'titular',
+                              familyPlanId: reqCalc.planId,
+                              familyAdults: reqAdults,
+                              familyKids: reqKids,
+                              familyMembersNote: reqSt.familyRequest?.membersText,
+                              fee: reqCalc.finalFee,
+                              familyRequest: null
+                            }, { type: 'PLANO_FAMILIAR', description: `aprovou ${reqCalc.label} (R$ ${reqCalc.finalFee},00) de ${reqSt.name} (${reqSt.code})` })}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-black"
+                          >
+                            Aprovar Plano (R$ {reqCalc.finalFee},00)
+                          </button>
                           <button type="button" onClick={() => saveStudent({ ...reqSt, familyRequest: null })} className="px-3 py-1.5 rounded-xl bg-red-950/70 text-red-300 text-xs font-bold">Recusar</button>
                         </div>
                       </div>
@@ -3690,12 +3898,15 @@ export default function App() {
               <div className="bg-blue-950/50 border border-blue-500/40 rounded-2xl p-4 space-y-2.5">
                 <div className="text-xs font-black text-blue-300 uppercase">Solicitações de Plano Familiar ({familyRequests.length})</div>
                 {familyRequests.map(reqSt => {
-                  const reqPlan = getFamilyPlanById(reqSt.familyRequest?.planId);
+                  const reqCounts = deriveCountsFromPlanId(reqSt.familyRequest?.planId, reqSt.category);
+                  const reqAdults = reqSt.familyRequest?.adults ?? reqCounts.adults;
+                  const reqKids = reqSt.familyRequest?.kids ?? reqCounts.kids;
+                  const reqCalc = calculateFamilyPlanPricing({ adults: reqAdults, kids: reqKids, adultFee: config.adultFee, kidsFee: config.kidsFee, planId: reqSt.familyRequest?.planId });
                   return (
                     <div key={`fam_${reqSt.id}`} className="bg-slate-900 border border-slate-800 rounded-xl p-3 space-y-2">
                       <div>
                         <div className="font-bold text-sm text-white">{reqSt.name} <span className="text-xs text-slate-400">({reqSt.category})</span></div>
-                        <div className="text-xs text-emerald-400 font-semibold">Combo: {reqPlan?.name || reqSt.familyRequest?.planId} — R$ {reqPlan?.fee || reqSt.fee},00</div>
+                        <div className="text-xs text-emerald-400 font-semibold">Formação: {reqCalc.label} — R$ {reqCalc.finalFee},00</div>
                         <div className="text-xs text-amber-300">Irmão / Familiares: {reqSt.familyRequest?.membersText}</div>
                       </div>
                       <div className="flex flex-wrap gap-2">
@@ -3704,23 +3915,27 @@ export default function App() {
                           onClick={() => saveStudent({
                             ...reqSt,
                             familyRole: 'titular',
-                            familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId,
+                            familyPlanId: reqCalc.planId,
+                            familyAdults: reqAdults,
+                            familyKids: reqKids,
                             familyMembersNote: reqSt.familyRequest?.membersText,
-                            fee: reqPlan?.fee || reqSt.fee,
+                            fee: reqCalc.finalFee,
                             familyRequest: null
-                          }, { type: 'PLANO_FAMILIAR', description: `aprovou Plano Familiar (${reqPlan?.name || reqSt.familyRequest?.planId}) de ${reqSt.name} (${reqSt.code})` })}
+                          }, { type: 'PLANO_FAMILIAR', description: `aprovou ${reqCalc.label} (R$ ${reqCalc.finalFee},00) de ${reqSt.name} (${reqSt.code})` })}
                           className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black"
                         >
-                          Aprovar Plano (R$ {reqPlan?.fee || reqSt.fee},00)
+                          Aprovar Plano (R$ {reqCalc.finalFee},00)
                         </button>
                         <button
                           type="button"
                           onClick={() => openAdminStudentFicha({
                             ...reqSt,
                             familyRole: 'titular',
-                            familyPlanId: reqPlan?.id || reqSt.familyRequest?.planId,
+                            familyPlanId: reqCalc.planId,
+                            familyAdults: reqAdults,
+                            familyKids: reqKids,
                             familyMembersNote: reqSt.familyRequest?.membersText,
-                            fee: reqPlan?.fee || reqSt.fee,
+                            fee: reqCalc.finalFee,
                             familyRequest: null
                           })}
                           className="px-3 py-1.5 rounded-lg bg-slate-800 text-amber-300 text-xs font-bold"
