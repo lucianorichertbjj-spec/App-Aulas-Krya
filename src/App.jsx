@@ -135,7 +135,7 @@ const KIDS_BELTS = [
 ];
 
 // =========================================================================
-// CÁLCULO AUTOMÁTICO DE PLANO FAMILIAR (ADULTOS + KIDS)
+// CÁLCULO AUTOMÁTICO DE PLANO FAMILIAR (MÍN. 2 PESSOAS + REGRAS POR PERFIL)
 // =========================================================================
 function calculateFamilyPlanPricing({ adults = 0, kids = 0, adultFee = 200, kidsFee = 185, planId = '' }) {
   const a = Math.max(0, Number(adults) || 0);
@@ -145,24 +145,38 @@ function calculateFamilyPlanPricing({ adults = 0, kids = 0, adultFee = 200, kids
   const uKids = Math.max(0, Number(kidsFee) || 185);
   const standaloneTotal = a * uAdult + k * uKids;
 
-  if (totalPeople <= 0) {
-    return { adults: 0, kids: 0, totalPeople: 0, standaloneTotal: 0, finalFee: 0, discountAmount: 0, label: 'Plano Familiar' };
+  if (totalPeople < 2) {
+    return {
+      adults: a,
+      kids: k,
+      totalPeople,
+      planId: 'individual',
+      standaloneTotal,
+      finalFee: standaloneTotal,
+      discountAmount: 0,
+      isValidFamily: false,
+      label: 'Selecione ao menos 2 pessoas para Plano Familiar'
+    };
   }
 
+  const isDefaultTable = uAdult === 200 && uKids === 185;
   let matchedPlanId = planId || '';
   let finalFee = null;
 
-  if (a === 0 && k === 2) { matchedPlanId = '2k'; finalFee = 340; }
-  else if (a === 1 && k === 1) { matchedPlanId = '1a_1k'; finalFee = 350; }
-  else if (a === 2 && k === 0) { matchedPlanId = '2a'; finalFee = 360; }
-  else if (a === 1 && k === 2) { matchedPlanId = '3p'; finalFee = 500; }
-  else if (a === 2 && k === 2) { matchedPlanId = '2a_2k'; finalFee = 650; }
-  else if (totalPeople === 3 && (!planId || planId === '3p')) { matchedPlanId = '3p'; finalFee = 500; }
+  if (isDefaultTable) {
+    if (a === 0 && k === 2) { matchedPlanId = '2k'; finalFee = 340; }
+    else if (a === 1 && k === 1) { matchedPlanId = '1a_1k'; finalFee = 350; }
+    else if (a === 2 && k === 0) { matchedPlanId = '2a'; finalFee = 360; }
+    else if (a === 0 && k === 3) { matchedPlanId = '3k'; finalFee = 490; }
+    else if (a === 1 && k === 2) { matchedPlanId = '3p'; finalFee = 500; }
+    else if (a === 2 && k === 1) { matchedPlanId = '2a_1k'; finalFee = 515; }
+    else if (a === 3 && k === 0) { matchedPlanId = '3a'; finalFee = 530; }
+    else if (a === 2 && k === 2) { matchedPlanId = '2a_2k'; finalFee = 650; }
+  }
 
   if (finalFee === null) {
     const pct = totalPeople === 2 ? 0.10 : totalPeople === 3 ? 0.12 : 0.15;
-    const discounted = standaloneTotal * (1 - pct);
-    const roundedTo5 = Math.round(discounted / 5) * 5;
+    const roundedTo5 = Math.round((standaloneTotal * (1 - pct)) / 5) * 5;
     finalFee = Math.min(Math.max(5, standaloneTotal - 5), Math.max(5, roundedTo5));
   }
 
@@ -178,7 +192,8 @@ function calculateFamilyPlanPricing({ adults = 0, kids = 0, adultFee = 200, kids
     standaloneTotal,
     finalFee,
     discountAmount: Math.max(0, standaloneTotal - finalFee),
-    label: `Plano Familiar (${parts.join(' + ')} • ${totalPeople} ${totalPeople === 1 ? 'pessoa' : 'pessoas'})`
+    isValidFamily: true,
+    label: `Plano Familiar (${parts.join(' + ')} • ${totalPeople} pessoas)`
   };
 }
 
@@ -186,7 +201,10 @@ function deriveCountsFromPlanId(planId = '', fallbackCategory = 'Adultos (16+)')
   if (planId === '2k') return { adults: 0, kids: 2 };
   if (planId === '1a_1k') return { adults: 1, kids: 1 };
   if (planId === '2a') return { adults: 2, kids: 0 };
+  if (planId === '3k') return { adults: 0, kids: 3 };
   if (planId === '3p') return { adults: 1, kids: 2 };
+  if (planId === '2a_1k') return { adults: 2, kids: 1 };
+  if (planId === '3a') return { adults: 3, kids: 0 };
   if (planId === '2a_2k') return { adults: 2, kids: 2 };
   const m = String(planId).match(/^custom_(\d+)a_(\d+)k$/);
   if (m) return { adults: Number(m[1]) || 0, kids: Number(m[2]) || 0 };
@@ -817,7 +835,7 @@ function FamilyCalculatorBox({ adults, kids, onChangeAdults, onChangeKids, adult
   const calc = calculateFamilyPlanPricing({ adults, kids, adultFee, kidsFee });
   return (
     <div className="bg-slate-950 border border-amber-500/30 rounded-2xl p-3 space-y-2.5 text-xs">
-      <div className="font-bold text-amber-300">Calcular Plano Familiar por Quantidade</div>
+      <div className="font-bold text-amber-300">Calcular Plano Familiar por Quantidade (mín. 2 pessoas)</div>
       <div className="grid grid-cols-2 gap-2">
         <div className="bg-slate-900 border border-slate-800 rounded-xl p-2 flex items-center justify-between">
           <div>
@@ -844,7 +862,7 @@ function FamilyCalculatorBox({ adults, kids, onChangeAdults, onChangeKids, adult
         </div>
       </div>
 
-      {calc.totalPeople > 0 ? (
+      {calc.isValidFamily ? (
         <div className="bg-slate-900/90 border border-emerald-500/30 rounded-xl p-2.5 flex items-center justify-between gap-2">
           <div className="min-w-0">
             <div className="font-bold text-white truncate">{calc.label}</div>
@@ -858,7 +876,7 @@ function FamilyCalculatorBox({ adults, kids, onChangeAdults, onChangeKids, adult
           </div>
         </div>
       ) : (
-        <div className="text-[11px] text-amber-300">Selecione pelo menos 1 adulto ou 1 kid.</div>
+        <div className="text-[11px] text-amber-300">Selecione pelo menos 2 pessoas (ex.: 1 Adulto + 1 Kid ou 2 Kids) para o Plano Familiar.</div>
       )}
     </div>
   );
@@ -1467,12 +1485,12 @@ export default function App() {
     const targetStudent = studentsRef.current.find(s => s.id === studentId);
     const dependents = studentsRef.current.filter(s => s.familyRole === 'dependente' && s.familyTitularId === studentId);
     setStudents(prev => prev.filter(x => x.id !== studentId).map(s => (s.familyRole === 'dependente' && s.familyTitularId === studentId)
-      ? { ...s, familyRole: 'individual', familyTitularId: '', familyPlanId: '', familyMembersNote: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '', fee: s.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee }
+      ? { ...s, familyRole: 'individual', familyTitularId: '', familyPlanId: '', familyAdults: 0, familyKids: 0, familyMembersNote: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '', fee: s.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee }
       : s));
     if (supabase) {
       await supabase.from('krya_students').delete().eq('id', studentId);
       for (const dep of dependents) {
-        const updatedDep = { ...dep, familyRole: 'individual', familyTitularId: '', familyPlanId: '', familyMembersNote: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '', fee: dep.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee };
+        const updatedDep = { ...dep, familyRole: 'individual', familyTitularId: '', familyPlanId: '', familyAdults: 0, familyKids: 0, familyMembersNote: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '', fee: dep.category === 'Adultos (16+)' ? config.adultFee : config.kidsFee };
         await supabase.from('krya_students').upsert({ id: updatedDep.id, data: updatedDep });
       }
     }
@@ -1648,7 +1666,7 @@ export default function App() {
     if (isMinor && (!compGuardianName.trim() || !isValidCpfInput(compGuardianCpf) || !isValidRgInput(compGuardianRg) || !compGuardianPhone.trim() || !compStudentConductAgreed)) return;
     if (compHasSpecialCondition && !compSpecialConditionDesc.trim()) return;
     const calcFamily = calculateFamilyPlanPricing({ adults: compFamilyAdults, kids: compFamilyKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
-    if (compWantFamily && (calcFamily.totalPeople <= 0 || !compFamilyMembers.trim())) return;
+    if (compWantFamily && (!calcFamily.isValidFamily || !compFamilyMembers.trim())) return;
 
     const pr = preRegs.find(p => p.token === activePreRegToken) || urlPreRegFallback || (activePreRegToken ? { token: activePreRegToken, name: compName, phone: compPhone, email: compEmail, referredByCode: compReferredByCode, used: false } : null);
     if (!pr || isPreRegUsed(pr.used) || submittingPreReg) return;
@@ -1903,6 +1921,8 @@ export default function App() {
           kidsFee: config.kidsFee,
           planId: editingStudent.familyPlanId
         });
+        const linkedDependentsCount = students.filter(s => s.familyRole === 'dependente' && s.familyTitularId === editingStudent.id).length;
+        const expectedDependentsCount = Math.max(0, (editCalcFamily.totalPeople || 0) - 1);
 
         return (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
@@ -1914,6 +1934,10 @@ export default function App() {
                 const titularId = roleFam === 'dependente' ? (editingStudent.familyTitularId || '') : '';
                 if (roleFam === 'dependente' && !titularId) {
                   notifySyncError('Selecione o irmão/aluno titular responsável pelo pagamento.');
+                  return;
+                }
+                if (roleFam === 'titular' && !editCalcFamily.isValidFamily) {
+                  notifySyncError('O Plano Familiar exige pelo menos 2 pessoas (Adultos + Kids).');
                   return;
                 }
                 const nextPaidComp = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.paidCompetence || currentCompetence) : '';
@@ -2026,7 +2050,7 @@ export default function App() {
                         const initAdults = editingStudent.familyAdults ?? 1;
                         const initKids = editingStudent.familyKids ?? 2;
                         const calc = calculateFamilyPlanPricing({ adults: initAdults, kids: initKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
-                        setEditingStudent({ ...editingStudent, familyRole: 'titular', familyTitularId: '', familyAdults: initAdults, familyKids: initKids, familyPlanId: calc.planId, fee: calc.finalFee });
+                        setEditingStudent({ ...editingStudent, familyRole: 'titular', familyTitularId: '', familyAdults: initAdults, familyKids: initKids, familyPlanId: calc.planId, fee: calc.isValidFamily ? calc.finalFee : editingStudent.fee });
                       } else if (nextRole === 'dependente') {
                         const firstOther = students.find(s => s.id !== editingStudent.id);
                         setEditingStudent({ ...editingStudent, familyRole: 'dependente', familyTitularId: editingStudent.familyTitularId || firstOther?.id || '', fee: 0 });
@@ -2044,22 +2068,27 @@ export default function App() {
                 </div>
 
                 {(editingStudent.familyRole || 'individual') === 'titular' && (
-                  <FamilyCalculatorBox
-                    adults={editingStudent.familyAdults ?? 0}
-                    kids={editingStudent.familyKids ?? 0}
-                    adultFee={config.adultFee}
-                    kidsFee={config.kidsFee}
-                    onChangeAdults={(nextA) => {
-                      const nextK = editingStudent.familyKids ?? 0;
-                      const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
-                      setEditingStudent({ ...editingStudent, familyAdults: nextA, familyPlanId: calc.planId, fee: calc.totalPeople > 0 ? calc.finalFee : editingStudent.fee });
-                    }}
-                    onChangeKids={(nextK) => {
-                      const nextA = editingStudent.familyAdults ?? 0;
-                      const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
-                      setEditingStudent({ ...editingStudent, familyKids: nextK, familyPlanId: calc.planId, fee: calc.totalPeople > 0 ? calc.finalFee : editingStudent.fee });
-                    }}
-                  />
+                  <>
+                    <FamilyCalculatorBox
+                      adults={editingStudent.familyAdults ?? 0}
+                      kids={editingStudent.familyKids ?? 0}
+                      adultFee={config.adultFee}
+                      kidsFee={config.kidsFee}
+                      onChangeAdults={(nextA) => {
+                        const nextK = editingStudent.familyKids ?? 0;
+                        const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
+                        setEditingStudent({ ...editingStudent, familyAdults: nextA, familyPlanId: calc.planId, fee: calc.isValidFamily ? calc.finalFee : editingStudent.fee });
+                      }}
+                      onChangeKids={(nextK) => {
+                        const nextA = editingStudent.familyAdults ?? 0;
+                        const calc = calculateFamilyPlanPricing({ adults: nextA, kids: nextK, adultFee: config.adultFee, kidsFee: config.kidsFee });
+                        setEditingStudent({ ...editingStudent, familyKids: nextK, familyPlanId: calc.planId, fee: calc.isValidFamily ? calc.finalFee : editingStudent.fee });
+                      }}
+                    />
+                    <div className="text-[11px] text-slate-300 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2">
+                      Dependentes vinculados: <strong className={linkedDependentsCount === expectedDependentsCount ? 'text-emerald-400' : 'text-amber-300'}>{linkedDependentsCount} de {expectedDependentsCount}</strong> vaga(s) adicional(is) do plano.
+                    </div>
+                  </>
                 )}
 
                 {(editingStudent.familyRole || 'individual') === 'dependente' && (
@@ -2341,7 +2370,7 @@ export default function App() {
     const previewFee = previewCat === 'Adultos (16+)' ? config.adultFee : config.kidsFee;
     const isMinor = previewAge !== null && previewAge < 18;
     const calcFamily = calculateFamilyPlanPricing({ adults: compFamilyAdults, kids: compFamilyKids, adultFee: config.adultFee, kidsFee: config.kidsFee });
-    const allRequiredFilled = Boolean(compName.trim() && compPhone.trim() && compEmail.trim() && compBirth && previewAge !== null && compAddress.trim() && compNumber.trim() && compAcceptedTerms && (!isMinor || (compGuardianName.trim() && isValidCpfInput(compGuardianCpf) && isValidRgInput(compGuardianRg) && compGuardianPhone.trim() && compStudentConductAgreed)) && (!compHasSpecialCondition || compSpecialConditionDesc.trim()) && (!compWantFamily || (calcFamily.totalPeople > 0 && compFamilyMembers.trim())));
+    const allRequiredFilled = Boolean(compName.trim() && compPhone.trim() && compEmail.trim() && compBirth && previewAge !== null && compAddress.trim() && compNumber.trim() && compAcceptedTerms && (!isMinor || (compGuardianName.trim() && isValidCpfInput(compGuardianCpf) && isValidRgInput(compGuardianRg) && compGuardianPhone.trim() && compStudentConductAgreed)) && (!compHasSpecialCondition || compSpecialConditionDesc.trim()) && (!compWantFamily || (calcFamily.isValidFamily && compFamilyMembers.trim())));
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 p-4 flex items-center justify-center">
@@ -3170,7 +3199,7 @@ export default function App() {
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (reqModalCalc.totalPeople <= 0) { notifySyncError('Escolha ao menos 1 adulto ou 1 kid.'); return; }
+                if (!reqModalCalc.isValidFamily) { notifySyncError('Escolha pelo menos 2 pessoas para o Plano Familiar.'); return; }
                 await saveStudent(
                   {
                     ...st,
@@ -3202,7 +3231,7 @@ export default function App() {
               <input type="text" required placeholder="Nome do cônjuge / irmãos / familiares *" value={reqFamilyMembers} onChange={(e) => setReqFamilyMembers(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
               <div className="flex gap-2">
                 <button type="button" onClick={() => setShowFamilyReqModal(false)} className="flex-1 py-2.5 rounded-xl bg-slate-800 text-xs font-bold">Cancelar</button>
-                <button type="submit" disabled={reqModalCalc.totalPeople <= 0} className="flex-1 py-2.5 rounded-xl bg-amber-500 disabled:opacity-40 text-slate-950 text-xs font-bold">Enviar (R$ {reqModalCalc.finalFee},00)</button>
+                <button type="submit" disabled={!reqModalCalc.isValidFamily} className="flex-1 py-2.5 rounded-xl bg-amber-500 disabled:opacity-40 text-slate-950 text-xs font-bold">Enviar (R$ {reqModalCalc.finalFee},00)</button>
               </div>
             </form>
           </div>
