@@ -1262,7 +1262,6 @@ export default function App() {
       const existing = studentsRef.current.find(x => x.id === st.id);
       let mergedStudent = buildMergedStudent(existing, st);
 
-      // Admin não pode acrescentar aulas para o próprio perfil de aluno nem confirmar a própria presença
       const isSelfAdminProfile = existing && isAnyAdminSession && currentStudent?.id === existing.id;
       if (isSelfAdminProfile) {
         const prevClasses = Number(existing.classesInCurrentDegree) || 0;
@@ -1332,6 +1331,21 @@ export default function App() {
       else if (!existing) await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
     }).catch(() => {});
     return studentSaveQueueRef.current;
+  };
+
+  const handleRejectStudentCheckin = async (targetStudent) => {
+    if (!targetStudent?.pendingCheckin) return;
+    if (isAnyAdminSession && currentStudent?.id === targetStudent.id) {
+      notifySyncError('Administradores não podem alterar a própria presença no perfil de aluno.');
+      return;
+    }
+    const labelInfo = targetStudent.pendingCheckin.label || 'Aula';
+    const dateInfo = targetStudent.pendingCheckin.date || getTodayDatePtBr();
+    await saveStudent(
+      { ...targetStudent, pendingCheckin: null },
+      { type: 'RECUSA_PRESENCA', description: `recusou a presença de ${targetStudent.name} (${targetStudent.code}) em ${dateInfo} • ${labelInfo}` }
+    );
+    notifyInfoToast(`Presença de ${targetStudent.name} recusada.`);
   };
 
   const deleteStudent = async (studentId) => {
@@ -2566,7 +2580,6 @@ export default function App() {
 
     return (
       <div className="min-h-screen bg-zinc-950 text-slate-100 pb-24">
-        {/* CABEÇALHO MODERNO COM BOTÃO DE QR CODE (INDICAÇÃO) E SINO */}
         <div className="bg-slate-900/95 border-b border-slate-800 px-4 py-3 flex items-center justify-between sticky top-0 z-20 gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl object-contain bg-black border border-amber-500/40 p-0.5 shrink-0" />
@@ -2872,7 +2885,7 @@ export default function App() {
           </div>
         </div>
 
-        {/* MODAL DE INDICAÇÃO VIA QR CODE (5% DE DESCONTO APENAS NA PRÓXIMA MENSALIDADE) */}
+        {/* MODAL DE INDICAÇÃO VIA QR CODE */}
         {showReferralModal && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4 text-center my-auto max-h-[90vh] overflow-y-auto">
@@ -3142,17 +3155,26 @@ export default function App() {
                 )}
                 {todayStudentsForSchedule.map(st => (
                   <div key={st.id} className="flex items-center justify-between gap-2 bg-slate-950 border border-slate-800 p-3 rounded-2xl">
-                    <div><div className="text-sm font-bold text-white">{st.name}</div><div className="text-[11px] text-slate-400">{st.category} • {st.pendingCheckin?.date || todayStr}</div></div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, actorName, st.pendingCheckin?.date || todayStr), pendingCheckin: null });
-                        notifyInfoToast(`Presença confirmada para ${st.name}!`);
-                      }}
-                      className="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black"
-                    >
-                      Confirmar
-                    </button>
+                    <div className="min-w-0"><div className="text-sm font-bold text-white truncate">{st.name}</div><div className="text-[11px] text-slate-400">{st.category} • {st.pendingCheckin?.date || todayStr}</div></div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, actorName, st.pendingCheckin?.date || todayStr), pendingCheckin: null });
+                          notifyInfoToast(`Presença confirmada para ${st.name}!`);
+                        }}
+                        className="px-3 py-2 rounded-xl bg-amber-500 text-slate-950 text-xs font-black"
+                      >
+                        Confirmar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRejectStudentCheckin(st)}
+                        className="px-3 py-2 rounded-xl bg-red-950/80 hover:bg-red-900 border border-red-700/60 text-red-200 text-xs font-bold"
+                      >
+                        Recusar
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -3366,7 +3388,10 @@ export default function App() {
                     <div key={item.id} className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex items-center justify-between gap-2">
                       <div><div className="font-bold text-sm text-white">{item.name}</div><div className="text-xs text-slate-400">{item.pendingCheckin?.date || getTodayDatePtBr()} • {item.pendingCheckin?.label}</div></div>
                       {item.id === currentStudent?.id ? <span className="text-[11px] text-slate-500">Bloqueado p/ si mesmo</span> : (
-                        <button type="button" onClick={() => saveStudent({ ...item, classesInCurrentDegree: item.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(item, item.pendingCheckin?.label, actorName, item.pendingCheckin?.date), pendingCheckin: null })} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Confirmar</button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button type="button" onClick={() => saveStudent({ ...item, classesInCurrentDegree: item.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(item, item.pendingCheckin?.label, actorName, item.pendingCheckin?.date), pendingCheckin: null })} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Confirmar</button>
+                          <button type="button" onClick={() => handleRejectStudentCheckin(item)} className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-700/60 text-red-200 text-xs font-bold">Recusar</button>
+                        </div>
                       )}
                     </div>
                   ))}
@@ -3569,33 +3594,50 @@ export default function App() {
               const pCheck = prof.pendingTeacherCheckin;
               const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
               return (
-                <div key={prof.id} className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between">
-                  <div><div className="font-bold text-sm">{prof.name}</div><div className="text-xs text-amber-300">{pCheck.date || getTodayDatePtBr()} • {pCheck.label}</div></div>
-                  <button
-                    type="button"
-                    onClick={() => saveProfessor({
-                      ...prof,
-                      taughtHistory: [{
-                        id: generateUniqueId('prof_att'),
-                        date: pCheck.date || getTodayDatePtBr(),
-                        competence: currentCompetence,
-                        label: pCheck.label,
-                        amount: unitRate
-                      }, ...(prof.taughtHistory || [])],
-                      pendingTeacherCheckin: null
-                    })}
-                    className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black"
-                  >
-                    Aprovar Aula
-                  </button>
+                <div key={prof.id} className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between gap-2">
+                  <div className="min-w-0"><div className="font-bold text-sm truncate">{prof.name}</div><div className="text-xs text-amber-300 truncate">{pCheck.date || getTodayDatePtBr()} • {pCheck.label}</div></div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => saveProfessor({
+                        ...prof,
+                        taughtHistory: [{
+                          id: generateUniqueId('prof_att'),
+                          date: pCheck.date || getTodayDatePtBr(),
+                          competence: currentCompetence,
+                          label: pCheck.label,
+                          amount: unitRate
+                        }, ...(prof.taughtHistory || [])],
+                        pendingTeacherCheckin: null
+                      })}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black"
+                    >
+                      Aprovar Aula
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await saveProfessor({ ...prof, pendingTeacherCheckin: null }, { type: 'RECUSA_AULA_PROF', description: `recusou check-in de aula de ${prof.name} (${pCheck.label})` });
+                        notifyInfoToast(`Check-in de ${prof.name} recusado.`);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-700/60 text-red-200 text-xs font-bold"
+                    >
+                      Recusar
+                    </button>
+                  </div>
                 </div>
               );
             })}
 
             {allPendingCheckinStudents.map(st => (
-              <div key={st.id} className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex items-center justify-between">
-                <div><div className="font-bold text-sm">{st.name}</div><div className="text-xs text-slate-400">{st.pendingCheckin?.date || getTodayDatePtBr()} • {st.pendingCheckin?.label}</div></div>
-                <button onClick={() => saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, actorName, st.pendingCheckin?.date), pendingCheckin: null })} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Confirmar Presença</button>
+              <div key={st.id} className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex items-center justify-between gap-2">
+                <div className="min-w-0"><div className="font-bold text-sm truncate">{st.name}</div><div className="text-xs text-slate-400 truncate">{st.pendingCheckin?.date || getTodayDatePtBr()} • {st.pendingCheckin?.label}</div></div>
+                {st.id === currentStudent?.id ? <span className="text-[11px] text-slate-500 shrink-0">Bloqueado p/ si mesmo</span> : (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button onClick={() => saveStudent({ ...st, classesInCurrentDegree: st.classesInCurrentDegree + 1, attendanceHistory: appendAttendanceRecord(st, st.pendingCheckin?.label, actorName, st.pendingCheckin?.date), pendingCheckin: null })} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Confirmar</button>
+                    <button type="button" onClick={() => handleRejectStudentCheckin(st)} className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-700/60 text-red-200 text-xs font-bold">Recusar</button>
+                  </div>
+                )}
               </div>
             ))}
 
