@@ -509,7 +509,8 @@ function buildMergedStudent(existing, st) {
       referralsSent: Array.isArray(st.referralsSent) ? st.referralsSent : (existing.referralsSent || []),
       referralDiscountPending: st.referralDiscountPending !== undefined ? Boolean(st.referralDiscountPending) : Boolean(existing.referralDiscountPending),
       referralDiscountUsed: st.referralDiscountUsed !== undefined ? Boolean(st.referralDiscountUsed) : Boolean(existing.referralDiscountUsed),
-      lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (existing.lastUnblockedCycleKey || '')
+      lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (existing.lastUnblockedCycleKey || ''),
+      lastPaidBy: st.lastPaidBy !== undefined ? st.lastPaidBy : (existing.lastPaidBy || '')
     };
   }
   const initialQueue = getStudentPendingCheckins(st);
@@ -523,25 +524,9 @@ function buildMergedStudent(existing, st) {
     referralsSent: Array.isArray(st.referralsSent) ? st.referralsSent : [],
     referralDiscountPending: Boolean(st.referralDiscountPending),
     referralDiscountUsed: Boolean(st.referralDiscountUsed),
-    lastUnblockedCycleKey: st.lastUnblockedCycleKey || ''
+    lastUnblockedCycleKey: st.lastUnblockedCycleKey || '',
+    lastPaidBy: st.lastPaidBy || ''
   };
-}
-
-function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
-  const baseFee = Number(monthlyFee || 0);
-  if (baseFee <= 0) return { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' };
-  const targetDue = Math.min(28, Math.max(1, Number(dueDay || 5)));
-  const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
-  let targetYear = start.getFullYear();
-  let targetMonth = start.getMonth();
-  let nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, new Date(targetYear, targetMonth + 1, 0).getDate()));
-  if (nextDue <= start) {
-    targetMonth += 1;
-    if (targetMonth > 11) { targetMonth = 0; targetYear += 1; }
-    nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, new Date(targetYear, targetMonth + 1, 0).getDate()));
-  }
-  const diffDays = Math.max(1, Math.round((nextDue.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
-  return { amount: Math.max(1, Math.round((baseFee * diffDays) / 30)), days: diffDays, isProportional: true, nextDueDateStr: nextDue.toLocaleDateString('pt-BR') };
 }
 
 function getDaysUntilBirthday(birthDateStr) {
@@ -596,7 +581,7 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 0) {
 
   const now = new Date();
   const currentComp = getCurrentCompetence(now);
-  const dueDay = Number(ref.dueDay || 5);
+  const dueDay = Math.min(28, Math.max(1, Number(ref.dueDay || 5)));
   const currentCycleKey = getDueCycleKey(dueDay, now);
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const dueLimit = Math.min(daysInMonth, dueDay + Math.max(0, Number(toleranceDays || 0)));
@@ -604,24 +589,26 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 0) {
 
   const wasUnblockedForCurrentCycle = ref.lastUnblockedCycleKey === currentCycleKey;
   const paidThisMonthByDate = typeof ref.lastPaidDate === 'string' && ref.lastPaidDate.startsWith(currentComp);
-  const isPaidForCycle = ref.paymentStatus === 'Em dia' && (ref.paidCompetence === currentComp || paidThisMonthByDate) && (!reachedDueDate || wasUnblockedForCurrentCycle);
+  const isPaidForCycle = ref.paymentStatus === 'Em dia' && (ref.paidCompetence === currentComp || paidThisMonthByDate || wasUnblockedForCurrentCycle);
 
+  // Sem juros e sem proporcionalidade: bloqueia no dia escolhido se não estiver pago no ciclo
   const isOverdue = !isPaidForCycle && ref.paymentStatus !== 'Aguardando aprovação' && (ref.paymentStatus === 'Vencido' || reachedDueDate);
   const effectiveStatus = isPaidForCycle ? 'Em dia' : ref.paymentStatus === 'Aguardando aprovação' ? 'Aguardando aprovação' : isOverdue ? 'Vencido' : 'Pendente';
 
   const reportState = getMedicalReportState(student, now.getTime());
   const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue || reportState.isExpired;
 
+  const fixedFee = isDependent ? 0 : Math.max(0, Number(ref.fee || 0));
   const creditBalance = isDependent ? 0 : Math.max(0, Number(ref.creditBalance || 0));
-  const rawChargeInfo = isDependent ? { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' } : calculateProportionalFee(ref.fee, dueDay, now);
-  const discountApplied = isDependent ? 0 : Math.min(rawChargeInfo.amount, creditBalance);
-  const finalChargeAmount = isDependent ? 0 : Math.max(0, rawChargeInfo.amount - discountApplied);
+  const discountApplied = isDependent ? 0 : Math.min(fixedFee, creditBalance);
+  const finalChargeAmount = isDependent ? 0 : Math.max(0, fixedFee - discountApplied);
 
   return {
     isDependent, titular: ref, paymentStatus: effectiveStatus, pendingPaymentMethod: ref.pendingPaymentMethod || '',
-    dueDay, currentCycleKey, fee: isDependent ? 0 : ref.fee, creditBalance, discountApplied, chargeAmount: finalChargeAmount,
-    rawChargeAmount: rawChargeInfo.amount, chargeDays: rawChargeInfo.days, isProportional: rawChargeInfo.isProportional,
-    nextDueDateStr: rawChargeInfo.nextDueDateStr, lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '',
+    dueDay, currentCycleKey, fee: fixedFee, creditBalance, discountApplied, chargeAmount: finalChargeAmount,
+    rawChargeAmount: fixedFee, chargeDays: 30, isProportional: false,
+    nextDueDateStr: `${String(dueDay).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`,
+    lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '', lastPaidBy: ref.lastPaidBy || '',
     isBlocked, isOverdue, medicalReportExpired: reportState.isExpired, medicalReportDaysRemaining: reportState.daysRemaining,
     medicalReportDeadlineStr: reportState.deadlineStr, hasMedicalReport: reportState.hasReport,
     hasOneTimeReferralDiscount: Boolean(ref.referralDiscountPending && !ref.referralDiscountUsed && creditBalance > 0)
@@ -1406,9 +1393,20 @@ export default function App() {
 
       const now = new Date();
       const currentCycleKey = getDueCycleKey(mergedStudent.dueDay, now);
-      const reachedDueDate = now.getDate() >= Math.min(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), (Number(mergedStudent.dueDay) || 5) + (Number(config.dueToleranceDays) || 0));
-      if (mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia' && reachedDueDate) {
-        mergedStudent = { ...mergedStudent, lastUnblockedCycleKey: currentCycleKey, paidCompetence: getCurrentCompetence(now) };
+      const currentComp = getCurrentCompetence(now);
+      const todayIso = now.toISOString().slice(0, 10);
+      const becamePaidNow = mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia';
+
+      if (becamePaidNow) {
+        const paidAmount = Number(mergedStudent.lastPaidAmount ?? mergedStudent.fee ?? 0) || 0;
+        mergedStudent = {
+          ...mergedStudent,
+          paidCompetence: mergedStudent.paidCompetence || currentComp,
+          lastPaidDate: mergedStudent.lastPaidDate || todayIso,
+          lastPaidAmount: paidAmount,
+          lastPaidBy: mergedStudent.lastPaidBy || actorName,
+          lastUnblockedCycleKey: currentCycleKey
+        };
       }
 
       const finCheck = getEffectiveFinancialState(mergedStudent, studentsRef.current, config.dueToleranceDays);
@@ -1425,7 +1423,6 @@ export default function App() {
         ? studentsRef.current.map(x => x.id === mergedStudent.id ? mergedStudent : x)
         : [...studentsRef.current, mergedStudent];
 
-      const becamePaidNow = mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia';
       const refCode = (mergedStudent.referredByCode || '').trim().toUpperCase();
       if (becamePaidNow && refCode && !mergedStudent.referralRewardGranted) {
         const referrerIdx = nextList.findIndex(s => (s.code || '').trim().toUpperCase() === refCode && s.id !== mergedStudent.id);
@@ -1453,6 +1450,7 @@ export default function App() {
       setStudents(nextList);
       await persistRawStudentToCloud(mergedStudent);
       if (auditMeta?.description) await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
+      else if (becamePaidNow) await recordAuditLog('BAIXA_FINANCEIRA', `${actorName} registrou pagamento de ${mergedStudent.name} (${mergedStudent.code}) em ${mergedStudent.lastPaidDate} • R$ ${mergedStudent.lastPaidAmount},00`);
       else if (!existing) await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
     }).catch(() => {});
     return studentSaveQueueRef.current;
@@ -1629,7 +1627,7 @@ export default function App() {
       monthsInBelt: 0, behavioral: { rel: false, comp: false, notas: false, hab: false }, guardianName: '', guardianFullName: '',
       guardianCpf: '', guardianRg: '', guardianPhone: '', studentConductAgreed: true, hasSpecialCondition: false, specialConditionDesc: '',
       medicalReportPhoto: '', medicalReportDeadlineMs: null, address: 'Porto Alegre, RS', dueDay: 5, fee: config.adultFee,
-      creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '',
+      creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', lastPaidBy: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '',
       lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '', familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
       familyRequest: null, pendingCheckin: null, pendingCheckins: [], attendanceHistory: [], referredByCode: (pr.referredByCode || '').trim().toUpperCase(),
       isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: ''
@@ -1762,7 +1760,7 @@ export default function App() {
         hasSpecialCondition: Boolean(compHasSpecialCondition), specialConditionDesc: compHasSpecialCondition ? compSpecialConditionDesc.trim() : '',
         medicalReportPhoto: compHasSpecialCondition ? compMedicalReportPhoto : '', medicalReportDeadlineMs: deadlineMs,
         address: `${compAddress}${compNumber ? ', nº ' + compNumber : ''}`, dueDay: Number(compDueDay), fee,
-        creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '',
+        creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', lastPaidBy: '', paymentStatus: 'Pendente', paidCompetence: '',
         pendingPaymentMethod: '', lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '',
         familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
         familyRequest: compWantFamily ? { planId: calcFamily.planId, adults: compFamilyAdults, kids: compFamilyKids, calculatedFee: calcFamily.finalFee, membersText: compFamilyMembers.trim(), status: 'pending' } : null,
@@ -2100,6 +2098,13 @@ export default function App() {
                   <div><label className="text-slate-400 block mb-1">Pagamento</label><select disabled={!canManageFinanceActions} value={editingStudent.paymentStatus} onChange={(e) => setEditingStudent({ ...editingStudent, paymentStatus: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm disabled:opacity-50"><option value="Em dia">Em dia</option><option value="Aguardando aprovação">Aguardando aprovação</option><option value="Pendente">Pendente</option><option value="Vencido">Vencido</option></select></div>
                   <div><label className="text-slate-400 block mb-1">Status da Conta</label><select value={editingStudent.status || 'Ativo'} onChange={(e) => setEditingStudent({ ...editingStudent, status: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"><option value="Ativo">Ativo</option><option value="Inativo">Inativo (Bloqueado)</option></select></div>
                 </div>
+                {(editingStudent.lastPaidDate || editingStudent.lastPaidBy) && (
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[11px] text-slate-300">
+                    Último pagamento: <strong className="text-emerald-400 font-mono">{editingStudent.lastPaidDate || '-'}</strong>
+                    {editingStudent.lastPaidAmount ? ` • R$ ${editingStudent.lastPaidAmount},00` : ''}
+                    {editingStudent.lastPaidBy ? ` • Baixa por: ${editingStudent.lastPaidBy}` : ''}
+                  </div>
+                )}
                 <div><label className="text-slate-400 block mb-1">Responsável (se menor)</label><input type="text" value={editingStudent.guardianFullName || editingStudent.guardianName || ''} onChange={(e) => setEditingStudent({ ...editingStudent, guardianName: e.target.value, guardianFullName: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
                 <div><label className="text-slate-400 block mb-1">Endereço</label><input type="text" value={editingStudent.address || ''} onChange={(e) => setEditingStudent({ ...editingStudent, address: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
 
@@ -2147,7 +2152,33 @@ export default function App() {
               <p className="text-xs text-slate-400">Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong></p>
               <div className="space-y-2">
                 {['Dinheiro', 'Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Banco)'].map(method => (
-                  <button key={method} onClick={() => { saveStudent({ ...manualPayStudent, paymentStatus: 'Em dia', paidCompetence: currentCompetence, lastPaidDate: new Date().toISOString().slice(0, 10), lastUnblockedCycleKey: payState.currentCycleKey, creditBalance: nextCredit, status: 'Ativo', lastPaymentMethod: method, pendingPaymentMethod: '' }, { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00` }); setManualPayStudent(null); }} className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"><span>{method}</span><ChevronRight className="w-4 h-4 text-emerald-400" /></button>
+                  <button
+                    key={method}
+                    onClick={() => {
+                      const paidIso = new Date().toISOString().slice(0, 10);
+                      saveStudent(
+                        {
+                          ...manualPayStudent,
+                          paymentStatus: 'Em dia',
+                          paidCompetence: currentCompetence,
+                          lastPaidDate: paidIso,
+                          lastPaidAmount: payAmount,
+                          lastPaidBy: actorName,
+                          lastUnblockedCycleKey: payState.currentCycleKey,
+                          creditBalance: nextCredit,
+                          status: 'Ativo',
+                          lastPaymentMethod: method,
+                          pendingPaymentMethod: ''
+                        },
+                        { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • Data pgto: ${paidIso} • R$ ${payAmount},00` }
+                      );
+                      setManualPayStudent(null);
+                    }}
+                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
+                  >
+                    <span>{method}</span>
+                    <ChevronRight className="w-4 h-4 text-emerald-400" />
+                  </button>
                 ))}
               </div>
               <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
@@ -3074,8 +3105,8 @@ export default function App() {
                       <input type="text" placeholder="Nome" value={newProfName} onChange={(e) => setNewProfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
                       {newProfRole === 'prof' && (
                         <div className="grid grid-cols-2 gap-2">
-                          <select value={newProfBelt} onChange={(e) => setNewProfBelt(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">{ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}</select>
-                          <input type="number" min={0} max={6} placeholder="Graus" value={newProfDegrees} onChange={(e) => setNewProfDegrees(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+                          <select value={newProfBelt} onChange={(e) => setNewProfBelt(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">{ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}</select>
+                          <input type="number" min={0} max={6} placeholder="Graus" value={newProfDegrees} onChange={(e) => setNewProfDegrees(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
                         </div>
                       )}
                       <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Adicionar e Gerar Acesso</button>
@@ -3197,7 +3228,7 @@ export default function App() {
                 <div key={st.id} className={`bg-slate-900 border rounded-2xl p-3.5 flex items-center justify-between gap-2 ${fin.paymentStatus === 'Vencido' ? 'border-red-500/40' : 'border-slate-800'}`}>
                   <div>
                     <div className="font-bold text-sm text-white">{st.name} {fin.isDependent && <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full ml-1">Dependente de {fin.titular.name}</span>} {fin.paymentStatus === 'Vencido' && <span className="text-[10px] bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full ml-1">Vencido</span>}</div>
-                    <div className="text-xs text-slate-400">{fin.isDependent ? `R$ 0,00 (Responsável: ${fin.titular.name}) • ${fin.paymentStatus}` : `R$ ${fin.chargeAmount},00 • Venc. dia ${st.dueDay} • ${fin.paymentStatus}`}</div>
+                    <div className="text-xs text-slate-400">{fin.isDependent ? `R$ 0,00 (Responsável: ${fin.titular.name}) • ${fin.paymentStatus}` : `R$ ${fin.chargeAmount},00 • Venc. dia ${st.dueDay} • ${fin.paymentStatus}`}{fin.lastPaidDate ? ` • Pago em ${fin.lastPaidDate}` : ''}{fin.lastPaidBy ? ` (${fin.lastPaidBy})` : ''}</div>
                   </div>
                   <div className="flex gap-1.5">
                     {fin.isDependent ? <button type="button" onClick={() => openAdminStudentFicha(st)} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Vínculo</button>
