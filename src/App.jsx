@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
-  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, FileText, History, ShieldCheck, RefreshCw, Package, Plus, Eye, Bell, Gift
+  QrCode, ChevronRight, AlertCircle, Folder, ArrowLeft, Settings, Trash2, X, Mail, Calendar, Download, FileText, History, ShieldCheck, RefreshCw, Package, Plus, Eye, Bell, Gift, Volume2, VolumeX
 } from 'lucide-react';
 
 // =========================================================================
@@ -85,6 +85,41 @@ async function loadFaceApiRuntime() {
   });
 
   return faceApiPromiseCache;
+}
+
+function pickBestFemalePtBrVoice() {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  const ptVoices = voices.filter(v => String(v.lang || '').toLowerCase().startsWith('pt'));
+  if (ptVoices.length === 0) return null;
+
+  const femaleHints = ['female', 'mulher', 'luciana', 'francisca', 'camila', 'vitoria', 'vitória', 'helena', 'mariana', 'google português do brasil'];
+  const scored = ptVoices
+    .map(v => {
+      const hay = `${v.name} ${v.voiceURI}`.toLowerCase();
+      let score = hay.includes('pt-br') || String(v.lang || '').toLowerCase() === 'pt-br' ? 10 : 0;
+      if (femaleHints.some(h => hay.includes(h))) score += 25;
+      if (hay.includes('natural') || hay.includes('neural') || hay.includes('online')) score += 8;
+      if (hay.includes('daniel') || hay.includes('felipe') || hay.includes('male')) score -= 15;
+      return { voice: v, score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  return scored[0]?.voice || ptVoices[0];
+}
+
+function speakTotemMessage(text, enabled = true) {
+  if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = 'pt-BR';
+    utter.rate = 1.02;
+    utter.pitch = 1.08;
+    const voice = pickBestFemalePtBrVoice();
+    if (voice) utter.voice = voice;
+    window.speechSynthesis.speak(utter);
+  } catch {}
 }
 
 const DEFAULT_ADMIN_PERMISSIONS = {
@@ -1061,7 +1096,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (DIAGNÓSTICO, RECARGA, ANTI-REBOTE, -10/+15)
+// COMPONENTE: TOTEM FACIAL (OVAL + LINHA + VOZ PT-BR + ANTI-REBOTE + -10/+15)
 // =========================================================================
 function FacialTotemPanel({
   students,
@@ -1081,12 +1116,15 @@ function FacialTotemPanel({
   const onRegisterRef = useRef(onRegisterAttendance); onRegisterRef.current = onRegisterAttendance;
   const onRegisterTeacherPendingRef = useRef(onRegisterTeacherPending); onRegisterTeacherPendingRef.current = onRegisterTeacherPending;
   const lastSeenByIdRef = useRef(new Map());
+  const noFaceStreakRef = useRef(0);
 
   const [status, setStatus] = useState('loading');
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
   const [baseCount, setBaseCount] = useState(0);
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const voiceEnabledRef = useRef(voiceEnabled); voiceEnabledRef.current = voiceEnabled;
   const [retryTick, setRetryTick] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const cooldownRef = useRef(false);
@@ -1099,6 +1137,14 @@ function FacialTotemPanel({
       .join('|');
     return `${stSig}__${prSig}__${reloadTick}`;
   }, [students, professors, reloadTick]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      const handleVoices = () => { pickBestFemalePtBrVoice(); };
+      window.speechSynthesis.addEventListener('voiceschanged', handleVoices);
+      return () => window.speechSynthesis.removeEventListener('voiceschanged', handleVoices);
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1183,13 +1229,22 @@ function FacialTotemPanel({
           .withFaceLandmarks()
           .withFaceDescriptor();
 
-        if (!det) return;
+        if (!det) {
+          noFaceStreakRef.current += 1;
+          if (noFaceStreakRef.current >= 4) {
+            setStatusMsg('Rosto não detectado — aproxime ou melhore a luz');
+          }
+          return;
+        }
+        noFaceStreakRef.current = 0;
+
         const bestMatch = matcher.findBestMatch(det.descriptor);
         if (bestMatch.label === 'unknown') {
           cooldownRef.current = true;
           setMatchedName('Rosto não cadastrado');
           setStatus('unregistered');
           setStatusMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.');
+          speakTotemMessage('Rosto não cadastrado. Procure a equipe.', voiceEnabledRef.current);
           setTimeout(() => {
             setStatus('ready');
             setStatusMsg('Posicione o rosto em frente à câmera');
@@ -1219,13 +1274,16 @@ function FacialTotemPanel({
           if (!matchedSched) {
             setStatus('outside');
             setStatusMsg('Fora do horário de check-in (-10/+15 min).');
+            speakTotemMessage('Fora do horário de check-in.', voiceEnabledRef.current);
           } else if (hasProfessorAttendanceForScheduleOnDate(prof, matchedSched.id, todayStr)) {
             setStatus('already');
             setStatusMsg(`Aula de ${matchedSched.time} já registrada/pendente hoje.`);
+            speakTotemMessage('Presença já registrada hoje.', voiceEnabledRef.current);
           } else {
             await onRegisterTeacherPendingRef.current?.(prof, matchedSched, todayStr);
             setStatus('pending_teacher');
             setStatusMsg(`Enviado para aprovação do Admin/Master • ${matchedSched.time}`);
+            speakTotemMessage('Aula registrada. Aguardando aprovação.', voiceEnabledRef.current);
           }
 
           setTimeout(() => {
@@ -1250,16 +1308,20 @@ function FacialTotemPanel({
         if (fin.isOverdue || fin.isBlocked) {
           setStatus('blocked');
           setStatusMsg('Procure o professor ou administrador.');
+          speakTotemMessage('Acesso bloqueado. Procure o professor ou administrador.', voiceEnabledRef.current);
         } else if (hasStudentAttendanceOnDate(student, todayStr)) {
           setStatus('already');
           setStatusMsg(`Presença já registrada hoje (${todayStr})`);
+          speakTotemMessage('Presença já registrada hoje.', voiceEnabledRef.current);
         } else if (!matchedSched) {
           setStatus('outside');
           setStatusMsg('Fora do horário de check-in (-10/+15 min).');
+          speakTotemMessage('Fora do horário de check-in.', voiceEnabledRef.current);
         } else {
           await onRegisterRef.current(student, todayStr, matchedSched);
           setStatus('ok');
           setStatusMsg(`Presença confirmada • ${matchedSched.time} (${todayStr})`);
+          speakTotemMessage('Presença confirmada.', voiceEnabledRef.current);
         }
 
         setTimeout(() => {
@@ -1298,13 +1360,25 @@ function FacialTotemPanel({
         paddingBottom: 'env(safe-area-inset-bottom)'
       }}
     >
-      <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/70 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
+      <div className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/70 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
         <div className="flex items-center gap-2">
           <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
           <span className="font-black text-sm tracking-wide">KRYA BJJ • TOTEM</span>
           <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-black/50 border border-white/20">Base: {baseCount}</span>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = !voiceEnabled;
+              setVoiceEnabled(next);
+              if (next) speakTotemMessage('Voz ativada.', true);
+            }}
+            className="px-2.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25 flex items-center gap-1"
+          >
+            {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-emerald-300" /> : <VolumeX className="w-3.5 h-3.5 text-slate-400" />}
+            {voiceEnabled ? 'Voz' : 'Mudo'}
+          </button>
           <button type="button" onClick={() => setReloadTick(t => t + 1)} className="px-2.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25">
             Recarregar Base
           </button>
@@ -1353,8 +1427,28 @@ function FacialTotemPanel({
         </div>
       ) : (
         <div className="relative flex-1 w-full bg-black overflow-hidden">
+          <style>{`
+            @keyframes kryaScanLine {
+              0% { top: 8%; opacity: 0.35; }
+              50% { top: 90%; opacity: 1; }
+              100% { top: 8%; opacity: 0.35; }
+            }
+          `}</style>
           <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" />
-          <div className="absolute inset-x-0 bottom-0 z-10 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+            <div
+              className="relative w-60 h-80 sm:w-64 sm:h-84 rounded-[50%] border-2 border-amber-400/90 overflow-hidden"
+              style={{ boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.52)' }}
+            >
+              {status === 'ready' && (
+                <div
+                  className="absolute inset-x-2 h-0.5 bg-gradient-to-r from-transparent via-amber-300 to-transparent shadow-[0_0_12px_#fcd34d]"
+                  style={{ animation: 'kryaScanLine 2.4s ease-in-out infinite' }}
+                />
+              )}
+            </div>
+          </div>
+          <div className="absolute inset-x-0 bottom-0 z-20 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
             <p className="text-lg font-black text-amber-300 drop-shadow">
               {baseCount === 0 && status === 'ready' ? 'Base facial vazia — cadastre os 4 ângulos no app' : statusMsg}
             </p>
