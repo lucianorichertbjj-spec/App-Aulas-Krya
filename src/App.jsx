@@ -304,7 +304,6 @@ function getProfessorPendingCheckins(prof) {
   return [];
 }
 
-// Professor pode ter múltiplos horários no mesmo dia; bloqueia apenas duplicata do MESMO horário na mesma data
 function hasProfessorAttendanceForScheduleOnDate(prof, scheduleId, dateStr) {
   if (!scheduleId || !dateStr) return false;
   const inHistory = (Array.isArray(prof?.taughtHistory) ? prof.taughtHistory : []).some(a => a.date === dateStr && a.scheduleId === scheduleId);
@@ -361,7 +360,6 @@ function getScheduleOccurrenceDateLabel(schedule, baseDate = new Date()) {
   return start.toLocaleDateString('pt-BR');
 }
 
-// Janela de check-in: 10 min antes (-10) até 15 min depois (+15) do horário cadastrado
 function findMatchingScheduleForNow(schedules = [], now = new Date()) {
   const nowMin = now.getHours() * 60 + now.getMinutes();
   const todayWeekday = now.getDay();
@@ -1048,7 +1046,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + JANELA -10/+15 + PROF PENDENTE)
+// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + JANELA -10/+15 + ROSTO NÃO CADASTRADO)
 // =========================================================================
 function FacialTotemPanel({
   students,
@@ -1068,7 +1066,7 @@ function FacialTotemPanel({
   const onRegisterRef = useRef(onRegisterAttendance); onRegisterRef.current = onRegisterAttendance;
   const onRegisterTeacherPendingRef = useRef(onRegisterTeacherPending); onRegisterTeacherPendingRef.current = onRegisterTeacherPending;
 
-  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | outside | pending_teacher | error
+  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | outside | pending_teacher | unregistered | error
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
@@ -1183,7 +1181,20 @@ function FacialTotemPanel({
 
         if (!det) return;
         const bestMatch = matcher.findBestMatch(det.descriptor);
-        if (bestMatch.label === 'unknown') return;
+        if (bestMatch.label === 'unknown') {
+          cooldownRef.current = true;
+          setMatchedName('Rosto não cadastrado');
+          setStatus('unregistered');
+          setStatusMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.');
+
+          setTimeout(() => {
+            setStatus('ready');
+            setStatusMsg('Posicione o rosto em frente à câmera');
+            setMatchedName('');
+            cooldownRef.current = false;
+          }, 3500);
+          return;
+        }
 
         const now = new Date();
         const todayStr = getTodayDatePtBr(now);
@@ -1258,8 +1269,17 @@ function FacialTotemPanel({
     status === 'ok' ? 'bg-emerald-600' :
     status === 'pending_teacher' ? 'bg-sky-700' :
     status === 'blocked' ? 'bg-red-700' :
+    status === 'unregistered' ? 'bg-slate-800' :
     status === 'already' || status === 'outside' ? 'bg-amber-600' :
     'bg-zinc-950';
+
+  const showResultScreen =
+    status === 'ok' ||
+    status === 'pending_teacher' ||
+    status === 'blocked' ||
+    status === 'already' ||
+    status === 'outside' ||
+    status === 'unregistered';
 
   return (
     <div
@@ -1290,22 +1310,29 @@ function FacialTotemPanel({
         </div>
       </div>
 
-      {status === 'ok' || status === 'pending_teacher' || status === 'blocked' || status === 'already' || status === 'outside' ? (
+      {showResultScreen ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 px-6">
           {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
           {status === 'pending_teacher' && <Clock className="w-28 h-28 mx-auto text-white" />}
           {status === 'blocked' && <AlertCircle className="w-28 h-28 mx-auto text-white" />}
+          {status === 'unregistered' && <Camera className="w-28 h-28 mx-auto text-amber-300" />}
           {(status === 'already' || status === 'outside') && <Clock className="w-28 h-28 mx-auto text-white" />}
           <h1 className="text-4xl font-black tracking-tight">{matchedName}</h1>
           <p className="text-2xl font-black">
-            {status === 'blocked' ? 'Acesso Bloqueado' : status === 'pending_teacher' ? 'Aula Registrada (Pendente)' : statusMsg}
+            {status === 'blocked'
+              ? 'Acesso Bloqueado'
+              : status === 'pending_teacher'
+              ? 'Aula Registrada (Pendente)'
+              : status === 'unregistered'
+              ? 'Rosto não cadastrado'
+              : statusMsg}
           </p>
           {status === 'blocked' && (
             <p className="text-base font-semibold text-white/90">
               Procure o professor ou administrador.
             </p>
           )}
-          {status === 'pending_teacher' && (
+          {(status === 'pending_teacher' || status === 'unregistered') && (
             <p className="text-base font-semibold text-white/90">
               {statusMsg}
             </p>
