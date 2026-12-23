@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import * as faceapi from 'face-api.js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
@@ -44,6 +43,38 @@ const FACE_ANGLES = [
   { id: 'right', label: '3. Leve direita' },
   { id: 'neutral', label: '4. Neutro / sem óculos' },
 ];
+
+// Loader seguro para face-api.js (não quebra o build da Vercel se o pacote não estiver no package.json)
+async function loadFaceApiRuntime() {
+  if (typeof window !== 'undefined' && window.faceapi?.nets) return window.faceapi;
+  try {
+    const pkgName = 'face-api.js';
+    const mod = await import(/* @vite-ignore */ pkgName);
+    const api = mod?.nets ? mod : mod?.default;
+    if (api?.nets) return api;
+  } catch {}
+
+  if (typeof document !== 'undefined') {
+    await new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[data-krya-faceapi="1"]');
+      if (existing) {
+        if (window.faceapi?.nets) return resolve();
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('faceapi cdn error')), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js';
+      script.async = true;
+      script.dataset.kryaFaceapi = '1';
+      script.onload = () => resolve();
+      script.onerror = () => reject(new Error('faceapi cdn error'));
+      document.head.appendChild(script);
+    });
+    if (window.faceapi?.nets) return window.faceapi;
+  }
+  throw new Error('face-api.js indisponível');
+}
 
 const DEFAULT_ADMIN_PERMISSIONS = {
   deleteStudents: false,
@@ -821,6 +852,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
   const [descriptors, setDescriptors] = useState(() => Array.isArray(student?.faceDescriptors) ? student.faceDescriptors.slice(0, 4) : []);
   const [errorMsg, setErrorMsg] = useState('');
   const [busy, setBusy] = useState(false);
+  const faceApiRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -829,6 +861,8 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 
     async function setup() {
       try {
+        const faceapi = await loadFaceApiRuntime();
+        faceApiRef.current = faceapi;
         await Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
@@ -842,7 +876,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
         if (videoRef.current) videoRef.current.srcObject = stream;
         setModelsReady(true);
       } catch {
-        if (active) setErrorMsg('Não foi possível abrir a câmera. Permita o acesso para cadastrar o rosto.');
+        if (active) setErrorMsg('Não foi possível abrir a câmera ou carregar o leitor facial.');
       }
     }
 
@@ -854,7 +888,8 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
   }, []);
 
   const captureAngle = async () => {
-    if (!videoRef.current || !modelsReady || busy) return;
+    const faceapi = faceApiRef.current;
+    if (!videoRef.current || !modelsReady || busy || !faceapi) return;
     setBusy(true);
     setErrorMsg('');
     try {
@@ -979,7 +1014,8 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 // =========================================================================
 function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegisterAttendance, onLogout }) {
   const videoRef = useRef(null);
-  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | error
+  const faceApiRef = useRef(null);
+  const [status, setStatus] = useState('loading');
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
@@ -992,6 +1028,8 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
 
     async function init() {
       try {
+        const faceapi = await loadFaceApiRuntime();
+        faceApiRef.current = faceapi;
         await Promise.all([
           faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
@@ -1054,7 +1092,8 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
   }, [students]);
 
   useEffect(() => {
-    if (!matcher || status !== 'ready') return;
+    const faceapi = faceApiRef.current;
+    if (!matcher || status !== 'ready' || !faceapi) return;
     const interval = setInterval(async () => {
       if (cooldownRef.current || !videoRef.current || videoRef.current.readyState !== 4) return;
       try {
@@ -1114,7 +1153,6 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         paddingBottom: 'env(safe-area-inset-bottom)'
       }}
     >
-      {/* Topo discreto */}
       <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/70 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
         <div className="flex items-center gap-2">
           <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
@@ -1129,7 +1167,6 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         </button>
       </div>
 
-      {/* Área principal edge-to-edge */}
       {status === 'ok' || status === 'blocked' || status === 'already' ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 px-6">
           {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
