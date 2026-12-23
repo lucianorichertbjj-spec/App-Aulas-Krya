@@ -130,8 +130,8 @@ const INITIAL_SCHEDULES = [
 ];
 
 const INITIAL_PROFESSORS = [
-  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 2, classes: 'Adultos, Kids & Baby Kids', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '' },
-  { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', birthDate: '', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '' },
+  { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 2, classes: 'Adultos, Kids & Baby Kids', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '', facePhotos: [], faceDescriptors: [] },
+  { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', birthDate: '', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '', facePhotos: [], faceDescriptors: [] },
   { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' },
   { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
 ];
@@ -189,7 +189,7 @@ const KIDS_BELTS = [
 ];
 
 // =========================================================================
-// CÁLCULO AUTOMÁTICO DE PLANO FAMILIAR (MÍN. 2 PESSOAS + REGRAS POR PERFIL)
+// CÁLCULO AUTOMÁTICO DE PLANO FAMILIAR
 // =========================================================================
 function calculateFamilyPlanPricing({ adults = 0, kids = 0, adultFee = 200, kidsFee = 185, planId = '' }) {
   const a = Math.max(0, Number(adults) || 0);
@@ -257,7 +257,7 @@ function deriveCountsFromPlanId(planId = '', fallbackCategory = 'Adultos (16+)')
 }
 
 // =========================================================================
-// UTILITÁRIOS, FILA ACUMULATIVA DE PRESENÇAS, HORÁRIOS E DATAS
+// UTILITÁRIOS, FILA ACUMULATIVA DE PRESENÇAS, HORÁRIOS E JANELA DO TOTEM
 // =========================================================================
 function generateUniqueId(prefix = 'id') {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return `${prefix}_${crypto.randomUUID().slice(0, 8)}`;
@@ -296,16 +296,19 @@ function getProfessorPendingCheckins(prof) {
       id: prof.pendingTeacherCheckin.id || generateUniqueId('pchk'),
       scheduleId: prof.pendingTeacherCheckin.scheduleId,
       label: prof.pendingTeacherCheckin.label || 'Aula',
-      date: prof.pendingTeacherCheckin.date || getTodayDatePtBr()
+      date: prof.pendingTeacherCheckin.date || getTodayDatePtBr(),
+      status: prof.pendingTeacherCheckin.status || 'pendente',
+      source: prof.pendingTeacherCheckin.source || 'App'
     }];
   }
   return [];
 }
 
-function hasProfessorAttendanceOnDate(prof, dateStr) {
-  if (!dateStr) return false;
-  const inHistory = (Array.isArray(prof?.taughtHistory) ? prof.taughtHistory : []).some(a => a.date === dateStr);
-  const inPending = getProfessorPendingCheckins(prof).some(p => p.date === dateStr);
+// Professor pode ter múltiplos horários no mesmo dia; bloqueia apenas duplicata do MESMO horário na mesma data
+function hasProfessorAttendanceForScheduleOnDate(prof, scheduleId, dateStr) {
+  if (!scheduleId || !dateStr) return false;
+  const inHistory = (Array.isArray(prof?.taughtHistory) ? prof.taughtHistory : []).some(a => a.date === dateStr && a.scheduleId === scheduleId);
+  const inPending = getProfessorPendingCheckins(prof).some(p => p.date === dateStr && p.scheduleId === scheduleId);
   return inHistory || inPending;
 }
 
@@ -356,6 +359,23 @@ function getScheduleOccurrenceDateLabel(schedule, baseDate = new Date()) {
     if (allowedWeekdays.includes(candidate.getDay())) return candidate.toLocaleDateString('pt-BR');
   }
   return start.toLocaleDateString('pt-BR');
+}
+
+// Janela de check-in: 10 min antes (-10) até 15 min depois (+15) do horário cadastrado
+function findMatchingScheduleForNow(schedules = [], now = new Date()) {
+  const nowMin = now.getHours() * 60 + now.getMinutes();
+  const todayWeekday = now.getDay();
+
+  const matches = (schedules || [])
+    .filter(sc => extractTargetWeekdays(sc, now).includes(todayWeekday))
+    .map(sc => ({
+      schedule: sc,
+      diff: nowMin - parseTimeToMinutes(sc.time)
+    }))
+    .filter(({ diff }) => diff >= -10 && diff <= 15)
+    .sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff));
+
+  return matches[0]?.schedule || null;
 }
 
 function normalizeMasterFinance(raw) {
@@ -813,10 +833,10 @@ function getAvailableBelts(category, birthDateStr, age) {
   return KIDS_BELTS;
 }
 
-function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin', dateStr = '') {
+function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin', dateStr = '', scheduleId = '') {
   const prevHistory = Array.isArray(student.attendanceHistory) ? student.attendanceHistory : [];
   const finalDate = dateStr || getTodayDatePtBr();
-  return [{ id: generateUniqueId('att'), date: finalDate, label: label || 'Aula Confirmada', confirmedBy }, ...prevHistory].slice(0, 60);
+  return [{ id: generateUniqueId('att'), date: finalDate, label: label || 'Aula Confirmada', confirmedBy, scheduleId }, ...prevHistory].slice(0, 60);
 }
 
 function compressImage(file, maxDimension = 300, quality = 0.75) {
@@ -1028,32 +1048,41 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + BLOQUEIO DISCRETO + LIVE REFS)
+// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + JANELA -10/+15 + PROF PENDENTE)
 // =========================================================================
-function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegisterAttendance, onLogout }) {
+function FacialTotemPanel({
+  students,
+  professors = [],
+  schedules,
+  dueToleranceDays = 0,
+  onRegisterAttendance,
+  onRegisterTeacherPending,
+  onLogout
+}) {
   const videoRef = useRef(null);
   const faceApiRef = useRef(null);
   const studentsRef = useRef(students); studentsRef.current = students;
+  const professorsRef = useRef(professors); professorsRef.current = professors;
   const schedulesRef = useRef(schedules); schedulesRef.current = schedules;
   const toleranceRef = useRef(dueToleranceDays); toleranceRef.current = dueToleranceDays;
   const onRegisterRef = useRef(onRegisterAttendance); onRegisterRef.current = onRegisterAttendance;
+  const onRegisterTeacherPendingRef = useRef(onRegisterTeacherPending); onRegisterTeacherPendingRef.current = onRegisterTeacherPending;
 
-  const [status, setStatus] = useState('loading');
+  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | outside | pending_teacher | error
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
   const [retryTick, setRetryTick] = useState(0);
   const cooldownRef = useRef(false);
 
-  const biometricsSignature = useMemo(() => (
-    students
-      .map(s => {
-        const descCount = Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0;
-        const photoFlag = s.photo ? '1' : '0';
-        return `${s.id}:${descCount}:${photoFlag}`;
-      })
-      .join('|')
-  ), [students]);
+  const biometricsSignature = useMemo(() => {
+    const stSig = students.map(s => `${s.id}:${Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0}:${s.photo ? '1' : '0'}`).join('|');
+    const prSig = professors
+      .filter(p => p.role !== 'admin' && p.role !== 'reception_admin')
+      .map(p => `prof:${p.id}:${Array.isArray(p.faceDescriptors) ? p.faceDescriptors.length : 0}:${p.photo ? '1' : '0'}`)
+      .join('|');
+    return `${stSig}__${prSig}`;
+  }, [students, professors]);
 
   useEffect(() => {
     let active = true;
@@ -1102,28 +1131,38 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
       const faceapi = faceApiRef.current;
       if (!faceapi) return;
       const labeled = [];
-      for (const st of studentsRef.current) {
-        const savedDesc = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : [];
+
+      const pushPersonDescriptors = async (person, labelKey) => {
+        const savedDesc = Array.isArray(person.faceDescriptors) ? person.faceDescriptors : [];
         const descriptors = savedDesc
           .map(d => Array.isArray(d?.descriptor) ? new Float32Array(d.descriptor) : null)
           .filter(Boolean);
 
         if (descriptors.length > 0) {
-          labeled.push(new faceapi.LabeledFaceDescriptors(st.id, descriptors));
-          continue;
+          labeled.push(new faceapi.LabeledFaceDescriptors(labelKey, descriptors));
+          return;
         }
 
-        if (st.photo) {
+        if (person.photo) {
           try {
-            const img = await faceapi.fetchImage(st.photo);
+            const img = await faceapi.fetchImage(person.photo);
             const det = await faceapi
               .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
               .withFaceLandmarks()
               .withFaceDescriptor();
-            if (det) labeled.push(new faceapi.LabeledFaceDescriptors(st.id, [det.descriptor]));
+            if (det) labeled.push(new faceapi.LabeledFaceDescriptors(labelKey, [det.descriptor]));
           } catch {}
         }
+      };
+
+      for (const st of studentsRef.current) {
+        await pushPersonDescriptors(st, st.id);
       }
+      for (const prof of professorsRef.current) {
+        if (prof.role === 'admin' || prof.role === 'reception_admin') continue;
+        await pushPersonDescriptors(prof, `prof:${prof.id}`);
+      }
+
       if (!active) return;
       setMatcher(labeled.length > 0 ? new faceapi.FaceMatcher(labeled, 0.55) : null);
     }
@@ -1146,6 +1185,39 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         const bestMatch = matcher.findBestMatch(det.descriptor);
         if (bestMatch.label === 'unknown') return;
 
+        const now = new Date();
+        const todayStr = getTodayDatePtBr(now);
+        const matchedSched = findMatchingScheduleForNow(schedulesRef.current, now);
+
+        if (bestMatch.label.startsWith('prof:')) {
+          const profId = bestMatch.label.replace('prof:', '');
+          const prof = professorsRef.current.find(p => p.id === profId);
+          if (!prof) return;
+
+          cooldownRef.current = true;
+          setMatchedName(prof.name);
+
+          if (!matchedSched) {
+            setStatus('outside');
+            setStatusMsg('Fora do horário de check-in (-10/+15 min).');
+          } else if (hasProfessorAttendanceForScheduleOnDate(prof, matchedSched.id, todayStr)) {
+            setStatus('already');
+            setStatusMsg(`Aula de ${matchedSched.time} já registrada/pendente hoje.`);
+          } else {
+            await onRegisterTeacherPendingRef.current?.(prof, matchedSched, todayStr);
+            setStatus('pending_teacher');
+            setStatusMsg(`Enviado para aprovação do Admin/Master • ${matchedSched.time}`);
+          }
+
+          setTimeout(() => {
+            setStatus('ready');
+            setStatusMsg('Posicione o rosto em frente à câmera');
+            setMatchedName('');
+            cooldownRef.current = false;
+          }, 3500);
+          return;
+        }
+
         const currentList = studentsRef.current;
         const student = currentList.find(s => s.id === bestMatch.label);
         if (!student) return;
@@ -1153,7 +1225,6 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         cooldownRef.current = true;
         setMatchedName(student.name);
 
-        const todayStr = getTodayDatePtBr();
         const fin = getEffectiveFinancialState(student, currentList, toleranceRef.current);
 
         if (fin.isOverdue || fin.isBlocked) {
@@ -1162,10 +1233,13 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         } else if (hasStudentAttendanceOnDate(student, todayStr)) {
           setStatus('already');
           setStatusMsg(`Presença já registrada hoje (${todayStr})`);
+        } else if (!matchedSched) {
+          setStatus('outside');
+          setStatusMsg('Fora do horário de check-in (-10/+15 min).');
         } else {
-          await onRegisterRef.current(student, todayStr, schedulesRef.current);
+          await onRegisterRef.current(student, todayStr, matchedSched);
           setStatus('ok');
-          setStatusMsg(`Presença confirmada • ${todayStr}`);
+          setStatusMsg(`Presença confirmada • ${matchedSched.time} (${todayStr})`);
         }
 
         setTimeout(() => {
@@ -1182,8 +1256,9 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
 
   const bgClass =
     status === 'ok' ? 'bg-emerald-600' :
+    status === 'pending_teacher' ? 'bg-sky-700' :
     status === 'blocked' ? 'bg-red-700' :
-    status === 'already' ? 'bg-amber-600' :
+    status === 'already' || status === 'outside' ? 'bg-amber-600' :
     'bg-zinc-950';
 
   return (
@@ -1215,18 +1290,24 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         </div>
       </div>
 
-      {status === 'ok' || status === 'blocked' || status === 'already' ? (
+      {status === 'ok' || status === 'pending_teacher' || status === 'blocked' || status === 'already' || status === 'outside' ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 px-6">
           {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
+          {status === 'pending_teacher' && <Clock className="w-28 h-28 mx-auto text-white" />}
           {status === 'blocked' && <AlertCircle className="w-28 h-28 mx-auto text-white" />}
-          {status === 'already' && <Clock className="w-28 h-28 mx-auto text-white" />}
+          {(status === 'already' || status === 'outside') && <Clock className="w-28 h-28 mx-auto text-white" />}
           <h1 className="text-4xl font-black tracking-tight">{matchedName}</h1>
           <p className="text-2xl font-black">
-            {status === 'blocked' ? 'Acesso Bloqueado' : statusMsg}
+            {status === 'blocked' ? 'Acesso Bloqueado' : status === 'pending_teacher' ? 'Aula Registrada (Pendente)' : statusMsg}
           </p>
           {status === 'blocked' && (
             <p className="text-base font-semibold text-white/90">
               Procure o professor ou administrador.
+            </p>
+          )}
+          {status === 'pending_teacher' && (
+            <p className="text-base font-semibold text-white/90">
+              {statusMsg}
             </p>
           )}
         </div>
@@ -1935,7 +2016,7 @@ export default function App() {
       {
         ...studentObj,
         classesInCurrentDegree: (Number(studentObj.classesInCurrentDegree) || 0) + 1,
-        attendanceHistory: appendAttendanceRecord(studentObj, checkinItem.label, actorName, checkinItem.date),
+        attendanceHistory: appendAttendanceRecord(studentObj, checkinItem.label, actorName, checkinItem.date, checkinItem.scheduleId || ''),
         pendingCheckins: remaining,
         pendingCheckin: remaining[0] || null
       },
@@ -1958,8 +2039,8 @@ export default function App() {
   };
 
   const handleQueueProfessorCheckin = async (profObj, scheduleObj, dateStr) => {
-    if (hasProfessorAttendanceOnDate(profObj, dateStr)) {
-      notifySyncError(`Já existe aula registrada ou pendente para ${dateStr} (1 por dia).`);
+    if (hasProfessorAttendanceForScheduleOnDate(profObj, scheduleObj.id, dateStr)) {
+      notifySyncError(`Já existe aula registrada ou pendente para ${scheduleObj.time} em ${dateStr}.`);
       return;
     }
     const queue = getProfessorPendingCheckins(profObj);
@@ -1967,11 +2048,13 @@ export default function App() {
       id: generateUniqueId('pchk'),
       scheduleId: scheduleObj.id,
       label: `${scheduleObj.time} — ${scheduleObj.title} (${scheduleObj.tatame})`,
-      date: dateStr
+      date: dateStr,
+      status: 'pendente',
+      source: 'App'
     };
     const nextQueue = [...queue, newItem];
     await saveProfessor({ ...profObj, pendingTeacherCheckins: nextQueue, pendingTeacherCheckin: nextQueue[0] || null });
-    notifyInfoToast(`Presença de professor acumulada para ${dateStr}!`);
+    notifyInfoToast(`Presença de professor acumulada para ${dateStr} (${scheduleObj.time})!`);
   };
 
   const handleApproveProfessorCheckinItem = async (profObj, checkinItem, unitRate) => {
@@ -1982,6 +2065,7 @@ export default function App() {
         id: generateUniqueId('prof_att'),
         date: checkinItem.date || getTodayDatePtBr(),
         competence: getCurrentCompetence(),
+        scheduleId: checkinItem.scheduleId || '',
         label: checkinItem.label,
         amount: unitRate
       }, ...(profObj.taughtHistory || [])],
@@ -2766,28 +2850,41 @@ export default function App() {
   }
 
   // =========================================================================
-  // MODO TOTEM FACIAL (LOGIN ISOLADO • EDGE-TO-EDGE)
+  // MODO TOTEM FACIAL (LOGIN ISOLADO • EDGE-TO-EDGE • JANELA -10/+15)
   // =========================================================================
   if (role === 'totem') {
     return (
       <FacialTotemPanel
         students={students}
+        professors={professors}
         schedules={orderedSchedules}
         dueToleranceDays={config.dueToleranceDays}
         onLogout={handleLogout}
-        onRegisterAttendance={async (student, todayStr, schedList) => {
-          const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
-          const nearestSched =
-            [...schedList].sort((a, b) => Math.abs(parseTimeToMinutes(a.time) - nowMin) - Math.abs(parseTimeToMinutes(b.time) - nowMin))[0] ||
-            schedList[0];
-          const label = nearestSched ? `${nearestSched.time} — ${nearestSched.title} (${nearestSched.tatame})` : 'Check-in Facial (Totem)';
+        onRegisterAttendance={async (student, todayStr, matchedSched) => {
+          const label = matchedSched ? `${matchedSched.time} — ${matchedSched.title} (${matchedSched.tatame})` : 'Check-in Facial (Totem)';
           await saveStudent(
             {
               ...student,
               classesInCurrentDegree: (Number(student.classesInCurrentDegree) || 0) + 1,
-              attendanceHistory: appendAttendanceRecord(student, label, 'Totem Facial', todayStr)
+              attendanceHistory: appendAttendanceRecord(student, label, 'Totem Facial', todayStr, matchedSched?.id || '')
             },
-            { type: 'CHECKIN_FACIAL', description: `registrou presença automática via Totem Facial para ${student.name} (${student.code}) em ${todayStr}` }
+            { type: 'CHECKIN_FACIAL', description: `registrou presença automática via Totem Facial para ${student.name} (${student.code}) em ${todayStr} • ${label}` }
+          );
+        }}
+        onRegisterTeacherPending={async (prof, matchedSched, todayStr) => {
+          const queue = getProfessorPendingCheckins(prof);
+          const label = `${matchedSched.time} — ${matchedSched.title} (${matchedSched.tatame})`;
+          const newItem = {
+            id: generateUniqueId('pchk'),
+            scheduleId: matchedSched.id,
+            label,
+            date: todayStr,
+            status: 'pendente',
+            source: 'Totem Facial'
+          };
+          await saveProfessor(
+            { ...prof, pendingTeacherCheckins: [...queue, newItem], pendingTeacherCheckin: queue[0] || newItem },
+            { type: 'CHECKIN_PROF_TOTEM', description: `registrou aula pendente via Totem Facial para ${prof.name} em ${todayStr} • ${label}` }
           );
         }}
       />
@@ -3205,14 +3302,16 @@ export default function App() {
   }
 
   // =========================================================================
-  // PAINEL DO PROFESSOR (FILA ACUMULATIVA DE ALUNOS E PROFESSORES)
+  // PAINEL DO PROFESSOR (FILA ACUMULATIVA DE ALUNOS E MÚLTIPLOS HORÁRIOS)
   // =========================================================================
   if (role === 'prof') {
     const todayStr = getTodayDatePtBr();
     const myStats = getProfessorMonthlyStats(currentProfessor, config.teacherClassRate ?? 36);
     const pendingEntriesForSchedule = allPendingCheckinEntries.filter(entry => entry.checkin.scheduleId === activeStaffSchedule?.id);
     const myPendingQueue = getProfessorPendingCheckins(currentProfessor);
-    const alreadyMarkedToday = currentProfessor ? hasProfessorAttendanceOnDate(currentProfessor, todayStr) : false;
+    const alreadyMarkedSelectedScheduleToday = currentProfessor && activeStaffSchedule
+      ? hasProfessorAttendanceForScheduleOnDate(currentProfessor, activeStaffSchedule.id, todayStr)
+      : false;
 
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 pb-16">
@@ -3258,8 +3357,8 @@ export default function App() {
                   {orderedSchedules.map(sc => <option key={sc.id} value={sc.id}>{sc.time} — {sc.title} ({sc.tatame})</option>)}
                 </select>
                 {currentProfessor && (
-                  <button type="button" disabled={alreadyMarkedToday || !activeStaffSchedule} onClick={() => activeStaffSchedule && handleQueueProfessorCheckin(currentProfessor, activeStaffSchedule, todayStr)} className="w-full py-2.5 rounded-2xl bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 text-slate-950 font-black text-xs">
-                    {alreadyMarkedToday ? `Minha Presença Já Marcada Hoje (${todayStr})` : 'Confirmar Minha Presença Neste Horário'}
+                  <button type="button" disabled={alreadyMarkedSelectedScheduleToday || !activeStaffSchedule} onClick={() => activeStaffSchedule && handleQueueProfessorCheckin(currentProfessor, activeStaffSchedule, todayStr)} className="w-full py-2.5 rounded-2xl bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-400 text-slate-950 font-black text-xs">
+                    {alreadyMarkedSelectedScheduleToday ? `Aula de ${activeStaffSchedule?.time || ''} Já Marcada Hoje` : `Enviar Aula (${activeStaffSchedule?.time || ''}) p/ Aprovação`}
                   </button>
                 )}
                 {pendingEntriesForSchedule.map(({ student: st, checkin }) => {
@@ -3401,7 +3500,7 @@ export default function App() {
                     { id: 'adultos', title: 'Alunos Adultos (16+)', desc: 'Toque no nome ou engrenagem para editar ficha', count: adultStudents.length, icon: Users },
                     { id: 'kids', title: 'Kids / Juvenil (7–15)', desc: 'Toque no nome ou engrenagem para editar ficha', count: kidsStudents.length, icon: Users },
                     { id: 'baby_kids', title: 'Baby Kids (4–6)', desc: 'Toque no nome ou engrenagem para editar ficha', count: babyKidsStudents.length, icon: Users },
-                    ...(canConfirmCheckins ? [{ id: 'presencas', title: 'Confirmar Presenças', desc: 'Check-ins pendentes', count: allPendingCheckinEntries.length + pendingTeacherCheckinEntries.length, icon: Calendar }] : []),
+                    ...(canConfirmCheckins ? [{ id: 'presencas', title: 'Confirmar Presenças', desc: 'Check-ins pendentes (alunos e profs)', count: allPendingCheckinEntries.length + pendingTeacherCheckinEntries.length, icon: Calendar }] : []),
                     ...(canManageFinanceActions ? [{ id: 'financeiro', title: 'Financeiro & Baixas', desc: `${overdueCount} vencido(s) • ${awaitingApprovalCount} em análise`, count: awaitingApprovalCount + familyRequests.length, icon: DollarSign }] : [])
                   ].map(card => {
                     const IconComp = card.icon;
@@ -3442,6 +3541,18 @@ export default function App() {
 
               {adminView === 'presencas' && (
                 <div className="space-y-2.5">
+                  {pendingTeacherCheckinEntries.map(({ prof, checkin }) => {
+                    const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
+                    return (
+                      <div key={checkin.id} className="bg-emerald-500/10 border border-emerald-500/40 p-3 rounded-xl flex items-center justify-between gap-2">
+                        <div className="min-w-0"><div className="font-bold text-sm text-white truncate">{prof.name} <span className="text-[10px] text-emerald-300">(Prof)</span></div><div className="text-xs text-amber-300 truncate"><strong className="font-mono">{checkin.date}</strong> • {checkin.label} • {checkin.source || 'App'}</div></div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button type="button" onClick={() => handleApproveProfessorCheckinItem(prof, checkin, unitRate)} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold">Aprovar</button>
+                          <button type="button" onClick={() => handleRejectProfessorCheckinItem(prof, checkin)} className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-700/60 text-red-200 text-xs font-bold">Recusar</button>
+                        </div>
+                      </div>
+                    );
+                  })}
                   {allPendingCheckinEntries.map(({ student: item, checkin }) => (
                     <div key={checkin.id} className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex items-center justify-between gap-2">
                       <div><div className="font-bold text-sm text-white">{item.name}</div><div className="text-xs text-slate-400"><strong className="text-emerald-400 font-mono">{checkin.date}</strong> • {checkin.label}</div></div>
@@ -3584,7 +3695,7 @@ export default function App() {
                         </div>
                       ))}
                     </div>
-                    <form onSubmit={async (e) => { e.preventDefault(); if (!newProfName.trim()) return; const { login, password } = generateStaffCredentials(newProfName.trim(), newProfRole); const created = { id: generateUniqueId('staff'), name: newProfName.trim(), role: newProfRole, login, password, birthDate: '', ratePerClass: Number(config.teacherClassRate ?? 36), taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], beltId: newProfRole === 'prof' ? newProfBelt : 'preta', degrees: newProfRole === 'prof' ? Number(newProfDegrees) : 0, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: newProfPhoto || '' }; await saveProfessor(created); setLastCreatedProf(created); setNewProfName(''); setNewProfPhoto(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <form onSubmit={async (e) => { e.preventDefault(); if (!newProfName.trim()) return; const { login, password } = generateStaffCredentials(newProfName.trim(), newProfRole); const created = { id: generateUniqueId('staff'), name: newProfName.trim(), role: newProfRole, login, password, birthDate: '', ratePerClass: Number(config.teacherClassRate ?? 36), taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], beltId: newProfRole === 'prof' ? newProfBelt : 'preta', degrees: newProfRole === 'prof' ? Number(newProfDegrees) : 0, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: newProfPhoto || '', facePhotos: [], faceDescriptors: [] }; await saveProfessor(created); setLastCreatedProf(created); setNewProfName(''); setNewProfPhoto(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
                       <h3 className="font-bold text-sm">Cadastrar Professor ou Administrador</h3>
                       <div className="grid grid-cols-3 gap-2">{[{ id: 'prof', l: 'Professor' }, { id: 'admin', l: 'Admin' }, { id: 'reception_admin', l: 'Admin Recepção' }].map(r => <button type="button" key={r.id} onClick={() => setNewProfRole(r.id)} className={`py-2 rounded-xl text-xs font-bold border ${newProfRole === r.id ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-300 border-slate-800'}`}>{r.l}</button>)}</div>
                       <input type="text" placeholder="Nome" value={newProfName} onChange={(e) => setNewProfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
@@ -3612,7 +3723,7 @@ export default function App() {
               const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
               return (
                 <div key={checkin.id} className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3 flex items-center justify-between gap-2">
-                  <div className="min-w-0"><div className="font-bold text-sm truncate">{prof.name}</div><div className="text-xs text-amber-300 truncate"><strong className="font-mono">{checkin.date}</strong> • {checkin.label}</div></div>
+                  <div className="min-w-0"><div className="font-bold text-sm truncate">{prof.name} <span className="text-[10px] text-emerald-300">({checkin.source || 'App'})</span></div><div className="text-xs text-amber-300 truncate"><strong className="font-mono">{checkin.date}</strong> • {checkin.label}</div></div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button type="button" onClick={() => handleApproveProfessorCheckinItem(prof, checkin, unitRate)} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-black">Aprovar Aula</button>
                     <button type="button" onClick={() => handleRejectProfessorCheckinItem(prof, checkin)} className="px-3 py-1.5 rounded-lg bg-red-950/80 border border-red-700/60 text-red-200 text-xs font-bold">Recusar</button>
