@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createClient } from '@supabase/supabase-js';
+import * as faceapi from 'face-api.js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
   LogOut, UserPlus, Camera, KeyRound, Copy, Check,
@@ -36,6 +37,13 @@ const FINANCES_STOCK_CLOUD_ID = '__krya_finances_stock__';
 const PREREGS_TABLE = 'Krya_preregs';
 const MEDICAL_REPORT_GRACE_DAYS = 30;
 const REFERRAL_DISCOUNT_PERCENT = 5;
+
+const FACE_ANGLES = [
+  { id: 'front', label: '1. Frente (olhar direto)' },
+  { id: 'left', label: '2. Leve esquerda' },
+  { id: 'right', label: '3. Leve direita' },
+  { id: 'neutral', label: '4. Neutro / sem óculos' },
+];
 
 const DEFAULT_ADMIN_PERMISSIONS = {
   deleteStudents: false,
@@ -91,6 +99,8 @@ const INITIAL_CONFIG = {
   masterPass: 'krya',
   adminPass: 'admin',
   profPass: 'prof',
+  totemLogin: 'totem',
+  totemPass: 'totem123',
   kidsFee: 185,
   adultFee: 200,
   teacherClassRate: 36,
@@ -340,6 +350,8 @@ function normalizeConfig(parsed) {
   return {
     ...INITIAL_CONFIG,
     ...parsed,
+    totemLogin: parsed.totemLogin || INITIAL_CONFIG.totemLogin,
+    totemPass: parsed.totemPass || INITIAL_CONFIG.totemPass,
     dueToleranceDays: parsed.dueToleranceDays !== undefined ? Math.max(0, Number(parsed.dueToleranceDays) || 0) : 0,
     pixKey: parsed.pixKey !== undefined ? String(parsed.pixKey) : INITIAL_CONFIG.pixKey,
     pixBeneficiary: parsed.pixBeneficiary || INITIAL_CONFIG.pixBeneficiary,
@@ -494,12 +506,17 @@ function buildMergedStudent(existing, st) {
     ? (Array.isArray(st.pendingCheckins) ? st.pendingCheckins : [])
     : (st.pendingCheckin !== undefined ? getStudentPendingCheckins(st) : existingQueue);
 
+  const facePhotos = Array.isArray(st.facePhotos) ? st.facePhotos : (existing?.facePhotos || []);
+  const faceDescriptors = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : (existing?.faceDescriptors || []);
+
   if (existing) {
     return {
       ...existing, ...st,
       isPromotedAdmin: st.isPromotedAdmin !== undefined ? Boolean(st.isPromotedAdmin) : Boolean(existing.isPromotedAdmin),
       adminPermissions: st.adminPermissions !== undefined ? getNormalizedAdminPermissions(st) : getNormalizedAdminPermissions(existing),
       photo: st.photo !== undefined ? st.photo : (existing.photo || ''),
+      facePhotos,
+      faceDescriptors,
       medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (existing.medicalReportPhoto || ''),
       medicalReportDeadlineMs: preservedDeadlineMs,
       pendingCheckins: incomingQueue,
@@ -509,8 +526,7 @@ function buildMergedStudent(existing, st) {
       referralsSent: Array.isArray(st.referralsSent) ? st.referralsSent : (existing.referralsSent || []),
       referralDiscountPending: st.referralDiscountPending !== undefined ? Boolean(st.referralDiscountPending) : Boolean(existing.referralDiscountPending),
       referralDiscountUsed: st.referralDiscountUsed !== undefined ? Boolean(st.referralDiscountUsed) : Boolean(existing.referralDiscountUsed),
-      lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (existing.lastUnblockedCycleKey || ''),
-      lastPaidBy: st.lastPaidBy !== undefined ? st.lastPaidBy : (existing.lastPaidBy || '')
+      lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (existing.lastUnblockedCycleKey || '')
     };
   }
   const initialQueue = getStudentPendingCheckins(st);
@@ -518,15 +534,33 @@ function buildMergedStudent(existing, st) {
     ...st,
     isPromotedAdmin: Boolean(st.isPromotedAdmin),
     adminPermissions: getNormalizedAdminPermissions(st),
+    facePhotos,
+    faceDescriptors,
     medicalReportDeadlineMs: preservedDeadlineMs,
     pendingCheckins: initialQueue,
     pendingCheckin: initialQueue[0] || null,
     referralsSent: Array.isArray(st.referralsSent) ? st.referralsSent : [],
     referralDiscountPending: Boolean(st.referralDiscountPending),
     referralDiscountUsed: Boolean(st.referralDiscountUsed),
-    lastUnblockedCycleKey: st.lastUnblockedCycleKey || '',
-    lastPaidBy: st.lastPaidBy || ''
+    lastUnblockedCycleKey: st.lastUnblockedCycleKey || ''
   };
+}
+
+function calculateProportionalFee(monthlyFee, dueDay, fromDate = new Date()) {
+  const baseFee = Number(monthlyFee || 0);
+  if (baseFee <= 0) return { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' };
+  const targetDue = Math.min(28, Math.max(1, Number(dueDay || 5)));
+  const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+  let targetYear = start.getFullYear();
+  let targetMonth = start.getMonth();
+  let nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, new Date(targetYear, targetMonth + 1, 0).getDate()));
+  if (nextDue <= start) {
+    targetMonth += 1;
+    if (targetMonth > 11) { targetMonth = 0; targetYear += 1; }
+    nextDue = new Date(targetYear, targetMonth, Math.min(targetDue, new Date(targetYear, targetMonth + 1, 0).getDate()));
+  }
+  const diffDays = Math.max(1, Math.round((nextDue.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)));
+  return { amount: Math.max(1, Math.round((baseFee * diffDays) / 30)), days: diffDays, isProportional: true, nextDueDateStr: nextDue.toLocaleDateString('pt-BR') };
 }
 
 function getDaysUntilBirthday(birthDateStr) {
@@ -581,7 +615,7 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 0) {
 
   const now = new Date();
   const currentComp = getCurrentCompetence(now);
-  const dueDay = Math.min(28, Math.max(1, Number(ref.dueDay || 5)));
+  const dueDay = Number(ref.dueDay || 5);
   const currentCycleKey = getDueCycleKey(dueDay, now);
   const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const dueLimit = Math.min(daysInMonth, dueDay + Math.max(0, Number(toleranceDays || 0)));
@@ -589,26 +623,24 @@ function getEffectiveFinancialState(student, allStudents, toleranceDays = 0) {
 
   const wasUnblockedForCurrentCycle = ref.lastUnblockedCycleKey === currentCycleKey;
   const paidThisMonthByDate = typeof ref.lastPaidDate === 'string' && ref.lastPaidDate.startsWith(currentComp);
-  const isPaidForCycle = ref.paymentStatus === 'Em dia' && (ref.paidCompetence === currentComp || paidThisMonthByDate || wasUnblockedForCurrentCycle);
+  const isPaidForCycle = ref.paymentStatus === 'Em dia' && (ref.paidCompetence === currentComp || paidThisMonthByDate) && (!reachedDueDate || wasUnblockedForCurrentCycle);
 
-  // Sem juros e sem proporcionalidade: bloqueia no dia escolhido se não estiver pago no ciclo
   const isOverdue = !isPaidForCycle && ref.paymentStatus !== 'Aguardando aprovação' && (ref.paymentStatus === 'Vencido' || reachedDueDate);
   const effectiveStatus = isPaidForCycle ? 'Em dia' : ref.paymentStatus === 'Aguardando aprovação' ? 'Aguardando aprovação' : isOverdue ? 'Vencido' : 'Pendente';
 
   const reportState = getMedicalReportState(student, now.getTime());
   const isBlocked = student.status === 'Inativo' || ref.status === 'Inativo' || isOverdue || reportState.isExpired;
 
-  const fixedFee = isDependent ? 0 : Math.max(0, Number(ref.fee || 0));
   const creditBalance = isDependent ? 0 : Math.max(0, Number(ref.creditBalance || 0));
-  const discountApplied = isDependent ? 0 : Math.min(fixedFee, creditBalance);
-  const finalChargeAmount = isDependent ? 0 : Math.max(0, fixedFee - discountApplied);
+  const rawChargeInfo = isDependent ? { amount: 0, days: 0, isProportional: false, nextDueDateStr: '' } : calculateProportionalFee(ref.fee, dueDay, now);
+  const discountApplied = isDependent ? 0 : Math.min(rawChargeInfo.amount, creditBalance);
+  const finalChargeAmount = isDependent ? 0 : Math.max(0, rawChargeInfo.amount - discountApplied);
 
   return {
     isDependent, titular: ref, paymentStatus: effectiveStatus, pendingPaymentMethod: ref.pendingPaymentMethod || '',
-    dueDay, currentCycleKey, fee: fixedFee, creditBalance, discountApplied, chargeAmount: finalChargeAmount,
-    rawChargeAmount: fixedFee, chargeDays: 30, isProportional: false,
-    nextDueDateStr: `${String(dueDay).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`,
-    lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '', lastPaidBy: ref.lastPaidBy || '',
+    dueDay, currentCycleKey, fee: isDependent ? 0 : ref.fee, creditBalance, discountApplied, chargeAmount: finalChargeAmount,
+    rawChargeAmount: rawChargeInfo.amount, chargeDays: rawChargeInfo.days, isProportional: rawChargeInfo.isProportional,
+    nextDueDateStr: rawChargeInfo.nextDueDateStr, lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '',
     isBlocked, isOverdue, medicalReportExpired: reportState.isExpired, medicalReportDaysRemaining: reportState.daysRemaining,
     medicalReportDeadlineStr: reportState.deadlineStr, hasMedicalReport: reportState.hasReport,
     hasOneTimeReferralDiscount: Boolean(ref.referralDiscountPending && !ref.referralDiscountUsed && creditBalance > 0)
@@ -776,6 +808,353 @@ function buildCredentialsWhatsAppLink(phone, name, code, password) {
 function buildRecoveryMailtoLink(email, name, code, password) {
   const appUrl = typeof window !== 'undefined' ? window.location.origin : '';
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('Recuperação de Senha - Krya BJJ')}&body=${encodeURIComponent(`Olá ${name},\n\nLink: ${appUrl}\nLogin: ${code}\nSenha: ${password}\n\nOss!`)}`;
+}
+
+// =========================================================================
+// COMPONENTE: MODAL DE CAPTURA OBRIGATÓRIA DE 4 ÂNGULOS (BIOMETRIA FACIAL)
+// =========================================================================
+function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
+  const videoRef = useRef(null);
+  const [modelsReady, setModelsReady] = useState(false);
+  const [activeAngleIdx, setActiveAngleIdx] = useState(0);
+  const [captures, setCaptures] = useState(() => Array.isArray(student?.facePhotos) ? student.facePhotos.slice(0, 4) : []);
+  const [descriptors, setDescriptors] = useState(() => Array.isArray(student?.faceDescriptors) ? student.faceDescriptors.slice(0, 4) : []);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let stream = null;
+    const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+
+    async function setup() {
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        ]);
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        if (!active) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        if (videoRef.current) videoRef.current.srcObject = stream;
+        setModelsReady(true);
+      } catch {
+        if (active) setErrorMsg('Não foi possível abrir a câmera. Permita o acesso para cadastrar o rosto.');
+      }
+    }
+
+    setup();
+    return () => {
+      active = false;
+      if (stream) stream.getTracks().forEach(t => t.stop());
+    };
+  }, []);
+
+  const captureAngle = async () => {
+    if (!videoRef.current || !modelsReady || busy) return;
+    setBusy(true);
+    setErrorMsg('');
+    try {
+      const det = await faceapi
+        .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
+        .withFaceLandmarks()
+        .withFaceDescriptor();
+
+      if (!det) {
+        setErrorMsg('Rosto não detectado. Ajuste a luz e tente novamente.');
+        return;
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 240;
+      canvas.height = 240;
+      const ctx = canvas.getContext('2d');
+      ctx.translate(240, 0);
+      ctx.scale(-1, 1);
+      ctx.drawImage(videoRef.current, 0, 0, 240, 240);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+
+      const angleKey = FACE_ANGLES[activeAngleIdx].id;
+      const descriptorArr = Array.from(det.descriptor);
+
+      const nextPhotos = [...captures.filter(c => c.angle !== angleKey), { angle: angleKey, photo: dataUrl }];
+      const nextDescriptors = [...descriptors.filter(d => d.angle !== angleKey), { angle: angleKey, descriptor: descriptorArr }];
+
+      setCaptures(nextPhotos);
+      setDescriptors(nextDescriptors);
+
+      if (activeAngleIdx < FACE_ANGLES.length - 1) {
+        setActiveAngleIdx(activeAngleIdx + 1);
+      }
+    } catch {
+      setErrorMsg('Falha ao processar a captura.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canFinish = captures.length >= 4 && descriptors.length >= 4;
+
+  return (
+    <div className="fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-4 overflow-y-auto">
+      <div className="w-full max-w-sm bg-slate-900 border-2 border-amber-500/60 rounded-3xl p-5 space-y-4 my-auto">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-black text-base text-amber-400">Cadastro Facial Obrigatório</h3>
+            <p className="text-[11px] text-slate-400">
+              {student.age < 18 && student.guardianName ? `Responsável: ${student.guardianName} • ` : ''}
+              4 ângulos exclusivos para o Totem
+            </p>
+          </div>
+          <button type="button" onClick={onLogout} className="text-xs text-slate-400 hover:text-white">Sair</button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          {FACE_ANGLES.map((ang, idx) => {
+            const done = captures.some(c => c.angle === ang.id);
+            return (
+              <button
+                key={ang.id}
+                type="button"
+                onClick={() => setActiveAngleIdx(idx)}
+                className={`px-2.5 py-1.5 rounded-xl border text-left font-bold truncate ${
+                  activeAngleIdx === idx
+                    ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                    : done
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-950 border-slate-800 text-slate-400'
+                }`}
+              >
+                {done ? '✓ ' : ''}{ang.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative rounded-2xl overflow-hidden border border-slate-700 bg-black aspect-square">
+          <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
+        </div>
+
+        {errorMsg && <div className="text-xs text-red-300 bg-red-950/60 border border-red-700/60 rounded-xl p-2.5">{errorMsg}</div>}
+
+        <div className="text-[11px] text-slate-400">
+          Uso exclusivo para reconhecimento facial na entrada do tatame (não altera sua foto de perfil).
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            disabled={!modelsReady || busy}
+            onClick={captureAngle}
+            className="py-3 rounded-xl bg-amber-500 disabled:opacity-50 text-slate-950 font-black text-xs"
+          >
+            {busy ? 'Lendo...' : `Capturar (${captures.length}/4)`}
+          </button>
+          <button
+            type="button"
+            disabled={!canFinish || busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onSaveFaceData(captures, descriptors);
+              } finally {
+                setBusy(false);
+              }
+            }}
+            className="py-3 rounded-xl bg-emerald-500 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-black text-xs"
+          >
+            Concluir Biometria
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// =========================================================================
+// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + BLOQUEIO DISCRETO)
+// =========================================================================
+function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegisterAttendance, onLogout }) {
+  const videoRef = useRef(null);
+  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | error
+  const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
+  const [matchedName, setMatchedName] = useState('');
+  const [matcher, setMatcher] = useState(null);
+  const cooldownRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    let stream = null;
+    const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
+
+    async function init() {
+      try {
+        await Promise.all([
+          faceapi.nets.tinyFaceDetector.loadFromUri(MODEL_URL),
+          faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
+          faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
+        ]);
+
+        const labeled = [];
+        for (const st of students) {
+          const savedDesc = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : [];
+          const descriptors = savedDesc
+            .map(d => Array.isArray(d?.descriptor) ? new Float32Array(d.descriptor) : null)
+            .filter(Boolean);
+
+          if (descriptors.length > 0) {
+            labeled.push(new faceapi.LabeledFaceDescriptors(st.id, descriptors));
+            continue;
+          }
+
+          if (st.photo) {
+            try {
+              const img = await faceapi.fetchImage(st.photo);
+              const det = await faceapi
+                .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+                .withFaceLandmarks()
+                .withFaceDescriptor();
+              if (det) labeled.push(new faceapi.LabeledFaceDescriptors(st.id, [det.descriptor]));
+            } catch {}
+          }
+        }
+
+        if (!active) return;
+        if (labeled.length === 0) {
+          setStatus('error');
+          setStatusMsg('Nenhum aluno possui biometria ou foto cadastrada ainda.');
+          return;
+        }
+
+        setMatcher(new faceapi.FaceMatcher(labeled, 0.55));
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        if (!active) {
+          stream.getTracks().forEach(t => t.stop());
+          return;
+        }
+        if (videoRef.current) videoRef.current.srcObject = stream;
+        setStatus('ready');
+        setStatusMsg('Posicione o rosto em frente à câmera');
+      } catch {
+        if (active) {
+          setStatus('error');
+          setStatusMsg('Erro ao acessar a câmera ou carregar o leitor facial.');
+        }
+      }
+    }
+
+    init();
+    return () => {
+      active = false;
+      if (stream) stream.getTracks().forEach(t => t.stop());
+    };
+  }, [students]);
+
+  useEffect(() => {
+    if (!matcher || status !== 'ready') return;
+    const interval = setInterval(async () => {
+      if (cooldownRef.current || !videoRef.current || videoRef.current.readyState !== 4) return;
+      try {
+        const det = await faceapi
+          .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
+          .withFaceLandmarks()
+          .withFaceDescriptor();
+
+        if (!det) return;
+        const bestMatch = matcher.findBestMatch(det.descriptor);
+        if (bestMatch.label === 'unknown') return;
+
+        const student = students.find(s => s.id === bestMatch.label);
+        if (!student) return;
+
+        cooldownRef.current = true;
+        setMatchedName(student.name);
+
+        const todayStr = getTodayDatePtBr();
+        const fin = getEffectiveFinancialState(student, students, dueToleranceDays);
+
+        if (fin.isOverdue || fin.isBlocked) {
+          setStatus('blocked');
+          setStatusMsg('Procure o professor ou administrador.');
+        } else if (hasStudentAttendanceOnDate(student, todayStr)) {
+          setStatus('already');
+          setStatusMsg(`Presença já registrada hoje (${todayStr})`);
+        } else {
+          await onRegisterAttendance(student, todayStr, schedules);
+          setStatus('ok');
+          setStatusMsg(`Presença confirmada • ${todayStr}`);
+        }
+
+        setTimeout(() => {
+          setStatus('ready');
+          setStatusMsg('Posicione o rosto em frente à câmera');
+          setMatchedName('');
+          cooldownRef.current = false;
+        }, 3500);
+      } catch {}
+    }, 800);
+
+    return () => clearInterval(interval);
+  }, [matcher, status, students, schedules, dueToleranceDays, onRegisterAttendance]);
+
+  const bgClass =
+    status === 'ok' ? 'bg-emerald-600' :
+    status === 'blocked' ? 'bg-red-700' :
+    status === 'already' ? 'bg-amber-600' :
+    'bg-zinc-950';
+
+  return (
+    <div
+      className={`fixed inset-0 h-dvh w-screen ${bgClass} text-white flex flex-col justify-between select-none transition-colors duration-300 overflow-hidden`}
+      style={{
+        paddingTop: 'env(safe-area-inset-top)',
+        paddingBottom: 'env(safe-area-inset-bottom)'
+      }}
+    >
+      {/* Topo discreto */}
+      <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/70 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
+        <div className="flex items-center gap-2">
+          <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
+          <span className="font-black text-sm tracking-wide">KRYA BJJ • TOTEM</span>
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="px-3.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25"
+        >
+          Sair
+        </button>
+      </div>
+
+      {/* Área principal edge-to-edge */}
+      {status === 'ok' || status === 'blocked' || status === 'already' ? (
+        <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 px-6">
+          {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
+          {status === 'blocked' && <AlertCircle className="w-28 h-28 mx-auto text-white" />}
+          {status === 'already' && <Clock className="w-28 h-28 mx-auto text-white" />}
+          <h1 className="text-4xl font-black tracking-tight">{matchedName}</h1>
+          <p className="text-2xl font-black">
+            {status === 'blocked' ? 'Acesso Bloqueado' : statusMsg}
+          </p>
+          {status === 'blocked' && (
+            <p className="text-base font-semibold text-white/90">
+              Procure o professor ou administrador.
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="relative flex-1 w-full bg-black overflow-hidden">
+          <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" />
+          <div className="absolute inset-x-0 bottom-0 z-10 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+            <p className="text-lg font-black text-amber-300 drop-shadow">{statusMsg}</p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function BeltVisual({ category, beltId, degrees = 0, behavioral = {} }) {
@@ -1393,20 +1772,9 @@ export default function App() {
 
       const now = new Date();
       const currentCycleKey = getDueCycleKey(mergedStudent.dueDay, now);
-      const currentComp = getCurrentCompetence(now);
-      const todayIso = now.toISOString().slice(0, 10);
-      const becamePaidNow = mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia';
-
-      if (becamePaidNow) {
-        const paidAmount = Number(mergedStudent.lastPaidAmount ?? mergedStudent.fee ?? 0) || 0;
-        mergedStudent = {
-          ...mergedStudent,
-          paidCompetence: mergedStudent.paidCompetence || currentComp,
-          lastPaidDate: mergedStudent.lastPaidDate || todayIso,
-          lastPaidAmount: paidAmount,
-          lastPaidBy: mergedStudent.lastPaidBy || actorName,
-          lastUnblockedCycleKey: currentCycleKey
-        };
+      const reachedDueDate = now.getDate() >= Math.min(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), (Number(mergedStudent.dueDay) || 5) + (Number(config.dueToleranceDays) || 0));
+      if (mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia' && reachedDueDate) {
+        mergedStudent = { ...mergedStudent, lastUnblockedCycleKey: currentCycleKey, paidCompetence: getCurrentCompetence(now) };
       }
 
       const finCheck = getEffectiveFinancialState(mergedStudent, studentsRef.current, config.dueToleranceDays);
@@ -1423,6 +1791,7 @@ export default function App() {
         ? studentsRef.current.map(x => x.id === mergedStudent.id ? mergedStudent : x)
         : [...studentsRef.current, mergedStudent];
 
+      const becamePaidNow = mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia';
       const refCode = (mergedStudent.referredByCode || '').trim().toUpperCase();
       if (becamePaidNow && refCode && !mergedStudent.referralRewardGranted) {
         const referrerIdx = nextList.findIndex(s => (s.code || '').trim().toUpperCase() === refCode && s.id !== mergedStudent.id);
@@ -1450,7 +1819,6 @@ export default function App() {
       setStudents(nextList);
       await persistRawStudentToCloud(mergedStudent);
       if (auditMeta?.description) await recordAuditLog(auditMeta.type || 'ALUNO', `${actorName} ${auditMeta.description}`);
-      else if (becamePaidNow) await recordAuditLog('BAIXA_FINANCEIRA', `${actorName} registrou pagamento de ${mergedStudent.name} (${mergedStudent.code}) em ${mergedStudent.lastPaidDate} • R$ ${mergedStudent.lastPaidAmount},00`);
       else if (!existing) await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
     }).catch(() => {});
     return studentSaveQueueRef.current;
@@ -1627,10 +1995,10 @@ export default function App() {
       monthsInBelt: 0, behavioral: { rel: false, comp: false, notas: false, hab: false }, guardianName: '', guardianFullName: '',
       guardianCpf: '', guardianRg: '', guardianPhone: '', studentConductAgreed: true, hasSpecialCondition: false, specialConditionDesc: '',
       medicalReportPhoto: '', medicalReportDeadlineMs: null, address: 'Porto Alegre, RS', dueDay: 5, fee: config.adultFee,
-      creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', lastPaidBy: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '',
+      creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '', pendingPaymentMethod: '',
       lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '', familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
       familyRequest: null, pendingCheckin: null, pendingCheckins: [], attendanceHistory: [], referredByCode: (pr.referredByCode || '').trim().toUpperCase(),
-      isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: ''
+      isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '', facePhotos: [], faceDescriptors: []
     };
     await saveStudent(newStudent, { type: 'ATIVACAO_ALUNO', description: `ativou a ficha do aluno ${newStudent.name} (${newStudent.code}) via pré-cadastro ${pr.token}` });
     await savePreReg({ ...pr, used: true, generatedCode: code });
@@ -1661,6 +2029,9 @@ export default function App() {
     const user = loginInput.trim(), pass = passInput.trim();
     if (!user || !pass) { setLoginError('Informe seu login/código/e-mail e senha para entrar.'); return; }
     if (user.toLowerCase() === 'master' && pass === config.masterPass) { setLoggedProfId(null); setRole('master'); setActiveTab('alunos'); setSelectedFolder(null); return; }
+    if (user.toLowerCase() === (config.totemLogin || 'totem').toLowerCase() && pass === (config.totemPass || 'totem123')) {
+      setLoggedProfId(null); setLoggedStudentId(null); setRole('totem'); return;
+    }
     const foundStaff = professors.find(p => p.login && p.login.toLowerCase() === user.toLowerCase() && p.password === pass);
     if (foundStaff) {
       setLoggedProfId(foundStaff.id);
@@ -1760,14 +2131,15 @@ export default function App() {
         hasSpecialCondition: Boolean(compHasSpecialCondition), specialConditionDesc: compHasSpecialCondition ? compSpecialConditionDesc.trim() : '',
         medicalReportPhoto: compHasSpecialCondition ? compMedicalReportPhoto : '', medicalReportDeadlineMs: deadlineMs,
         address: `${compAddress}${compNumber ? ', nº ' + compNumber : ''}`, dueDay: Number(compDueDay), fee,
-        creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', lastPaidBy: '', paymentStatus: 'Pendente', paidCompetence: '',
+        creditBalance: 0, lastPaidDate: '', lastPaidAmount: '', paymentStatus: 'Pendente', paidCompetence: '',
         pendingPaymentMethod: '', lastPaymentMethod: '', status: 'Ativo', familyRole: 'individual', familyPlanId: '',
         familyAdults: 0, familyKids: 0, familyTitularId: '', familyMembersNote: '',
         familyRequest: compWantFamily ? { planId: calcFamily.planId, adults: compFamilyAdults, kids: compFamilyKids, calculatedFee: calcFamily.finalFee, membersText: compFamilyMembers.trim(), status: 'pending' } : null,
         referredByCode: cleanRefCode,
         pendingCheckin: null, pendingCheckins: [], attendanceHistory: [], isPromotedAdmin: false, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS },
         termsAccepted: true, termsAcceptedAt: new Date(nowMs).toLocaleString('pt-BR'), termsAcceptedIso: new Date(nowMs).toISOString(),
-        termsAcceptedBy: isMinor ? `${guardianCleanName} (Responsável) + ${finalName} (Aluno/Juvenil)` : finalName, photo: compPhoto
+        termsAcceptedBy: isMinor ? `${guardianCleanName} (Responsável) + ${finalName} (Aluno/Juvenil)` : finalName, photo: compPhoto,
+        facePhotos: [], faceDescriptors: []
       };
 
       await saveStudent(newStudent, {
@@ -2098,13 +2470,6 @@ export default function App() {
                   <div><label className="text-slate-400 block mb-1">Pagamento</label><select disabled={!canManageFinanceActions} value={editingStudent.paymentStatus} onChange={(e) => setEditingStudent({ ...editingStudent, paymentStatus: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm disabled:opacity-50"><option value="Em dia">Em dia</option><option value="Aguardando aprovação">Aguardando aprovação</option><option value="Pendente">Pendente</option><option value="Vencido">Vencido</option></select></div>
                   <div><label className="text-slate-400 block mb-1">Status da Conta</label><select value={editingStudent.status || 'Ativo'} onChange={(e) => setEditingStudent({ ...editingStudent, status: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-sm"><option value="Ativo">Ativo</option><option value="Inativo">Inativo (Bloqueado)</option></select></div>
                 </div>
-                {(editingStudent.lastPaidDate || editingStudent.lastPaidBy) && (
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-[11px] text-slate-300">
-                    Último pagamento: <strong className="text-emerald-400 font-mono">{editingStudent.lastPaidDate || '-'}</strong>
-                    {editingStudent.lastPaidAmount ? ` • R$ ${editingStudent.lastPaidAmount},00` : ''}
-                    {editingStudent.lastPaidBy ? ` • Baixa por: ${editingStudent.lastPaidBy}` : ''}
-                  </div>
-                )}
                 <div><label className="text-slate-400 block mb-1">Responsável (se menor)</label><input type="text" value={editingStudent.guardianFullName || editingStudent.guardianName || ''} onChange={(e) => setEditingStudent({ ...editingStudent, guardianName: e.target.value, guardianFullName: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
                 <div><label className="text-slate-400 block mb-1">Endereço</label><input type="text" value={editingStudent.address || ''} onChange={(e) => setEditingStudent({ ...editingStudent, address: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
 
@@ -2123,6 +2488,24 @@ export default function App() {
                   <a href={buildCredentialsWhatsAppLink(editingStudent.phone, editingStudent.name, editingStudent.code, editingStudent.password)} target="_blank" rel="noreferrer" className="py-2.5 px-2 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 font-bold text-xs text-center">Enviar Login e Senha</a>
                   <button type="button" onClick={() => { const targetId = editingStudent.id; setEditingStudent(null); setConfirmDelete(false); setLoggedStudentId(targetId); setPromotedPanelMode('student'); setStudentTab('inicio'); setRole('student'); }} className="py-2.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-1"><Eye className="w-3.5 h-3.5 text-amber-400" /> Ver App do Aluno</button>
                 </div>
+                {isMaster && (
+                  <button
+                    type="button"
+                    disabled={!(editingStudent.faceDescriptors?.length || editingStudent.facePhotos?.length)}
+                    onClick={async () => {
+                      const resetStudent = { ...editingStudent, facePhotos: [], faceDescriptors: [] };
+                      setEditingStudent(resetStudent);
+                      await saveStudent(resetStudent, {
+                        type: 'RESET_BIOMETRIA',
+                        description: `resetou a biometria facial de ${editingStudent.name} (${editingStudent.code})`
+                      });
+                      notifyInfoToast(`Biometria de ${editingStudent.name} resetada. Será exigida nova captura.`);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-amber-500/40 text-amber-300 font-bold text-xs"
+                  >
+                    Resetar Biometria Facial ({(editingStudent.faceDescriptors || []).length}/4)
+                  </button>
+                )}
                 <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">Salvar Alterações</button>
                 {canDeleteStudentItem && editingStudent.id !== currentStudent?.id && (!confirmDelete ? (
                   <button type="button" onClick={() => setConfirmDelete(true)} className="w-full py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900/80 border border-red-800/60 text-red-300 font-bold text-xs flex items-center justify-center gap-1.5"><Trash2 className="w-3.5 h-3.5" /> Excluir Aluno</button>
@@ -2152,33 +2535,7 @@ export default function App() {
               <p className="text-xs text-slate-400">Aluno: <strong>{manualPayStudent.name}</strong> • Valor: <strong>R$ {payAmount},00</strong></p>
               <div className="space-y-2">
                 {['Dinheiro', 'Cartão de Crédito (Maquininha)', 'Cartão de Débito (Maquininha)', 'Pix (Conferido no Banco)'].map(method => (
-                  <button
-                    key={method}
-                    onClick={() => {
-                      const paidIso = new Date().toISOString().slice(0, 10);
-                      saveStudent(
-                        {
-                          ...manualPayStudent,
-                          paymentStatus: 'Em dia',
-                          paidCompetence: currentCompetence,
-                          lastPaidDate: paidIso,
-                          lastPaidAmount: payAmount,
-                          lastPaidBy: actorName,
-                          lastUnblockedCycleKey: payState.currentCycleKey,
-                          creditBalance: nextCredit,
-                          status: 'Ativo',
-                          lastPaymentMethod: method,
-                          pendingPaymentMethod: ''
-                        },
-                        { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • Data pgto: ${paidIso} • R$ ${payAmount},00` }
-                      );
-                      setManualPayStudent(null);
-                    }}
-                    className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"
-                  >
-                    <span>{method}</span>
-                    <ChevronRight className="w-4 h-4 text-emerald-400" />
-                  </button>
+                  <button key={method} onClick={() => { saveStudent({ ...manualPayStudent, paymentStatus: 'Em dia', paidCompetence: currentCompetence, lastPaidDate: new Date().toISOString().slice(0, 10), lastUnblockedCycleKey: payState.currentCycleKey, creditBalance: nextCredit, status: 'Ativo', lastPaymentMethod: method, pendingPaymentMethod: '' }, { type: 'BAIXA_FINANCEIRA', description: `autorizou baixa (${method}) em ${manualPayStudent.name} (${manualPayStudent.code}) • R$ ${payAmount},00` }); setManualPayStudent(null); }} className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500/50 text-left text-xs font-bold flex items-center justify-between"><span>{method}</span><ChevronRight className="w-4 h-4 text-emerald-400" /></button>
                 ))}
               </div>
               <button onClick={() => setManualPayStudent(null)} className="w-full py-2 text-xs text-slate-400">Cancelar</button>
@@ -2292,7 +2649,7 @@ export default function App() {
             <span className={`inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full ${cloudConnected ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-300'}`}><span className={`w-1.5 h-1.5 rounded-full ${cloudConnected ? 'bg-emerald-400' : 'bg-amber-400'}`} />{loadingCloud ? 'Sincronizando com Supabase...' : cloudStatusMsg}</span>
           </div>
           <form onSubmit={handleLogin} className="space-y-3">
-            <input type="text" placeholder="Código do Aluno, Professor, Admin ou Perfil" value={loginInput} onChange={(e) => setLoginInput(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none" />
+            <input type="text" placeholder="Código do Aluno, Professor, Admin, Totem ou Perfil" value={loginInput} onChange={(e) => setLoginInput(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none" />
             <input type="password" placeholder="Senha" value={passInput} onChange={(e) => setPassInput(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm focus:border-amber-500 outline-none" />
             {loginError && <p className="text-xs text-red-400">{loginError}</p>}
             <button type="submit" className="w-full py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm">Entrar no Sistema</button>
@@ -2328,7 +2685,36 @@ export default function App() {
   }
 
   // =========================================================================
-  // PAINEL DO ALUNO (FILA ACUMULATIVA + 1 POR DIA + BLOQUEIO POR VENCIMENTO)
+  // MODO TOTEM FACIAL (LOGIN ISOLADO • EDGE-TO-EDGE)
+  // =========================================================================
+  if (role === 'totem') {
+    return (
+      <FacialTotemPanel
+        students={students}
+        schedules={orderedSchedules}
+        dueToleranceDays={config.dueToleranceDays}
+        onLogout={handleLogout}
+        onRegisterAttendance={async (student, todayStr, schedList) => {
+          const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+          const nearestSched =
+            [...schedList].sort((a, b) => Math.abs(parseTimeToMinutes(a.time) - nowMin) - Math.abs(parseTimeToMinutes(b.time) - nowMin))[0] ||
+            schedList[0];
+          const label = nearestSched ? `${nearestSched.time} — ${nearestSched.title} (${nearestSched.tatame})` : 'Check-in Facial (Totem)';
+          await saveStudent(
+            {
+              ...student,
+              classesInCurrentDegree: (Number(student.classesInCurrentDegree) || 0) + 1,
+              attendanceHistory: appendAttendanceRecord(student, label, 'Totem Facial', todayStr)
+            },
+            { type: 'CHECKIN_FACIAL', description: `registrou presença automática via Totem Facial para ${student.name} (${student.code}) em ${todayStr}` }
+          );
+        }}
+      />
+    );
+  }
+
+  // =========================================================================
+  // PAINEL DO ALUNO (TERMO + BIOMETRIA 4 ÂNGULOS + BLOQUEIO + FILA)
   // =========================================================================
   if (role === 'student' && !(isPromotedStudentAdmin && promotedPanelMode === 'admin')) {
     const st = currentStudent || students[0];
@@ -2419,6 +2805,23 @@ export default function App() {
             </div>
           )}
         </div>
+      );
+    }
+
+    const needsFaceEnrollment = !Array.isArray(st.faceDescriptors) || st.faceDescriptors.length < 4;
+    if (needsFaceEnrollment) {
+      return (
+        <FaceEnrollmentModal
+          student={st}
+          onLogout={handleLogout}
+          onSaveFaceData={async (facePhotos, faceDescriptors) => {
+            await saveStudent(
+              { ...st, facePhotos, faceDescriptors },
+              { type: 'BIOMETRIA_FACIAL', description: `cadastrou 4 ângulos faciais para ${st.name} (${st.code})` }
+            );
+            notifyInfoToast('Biometria facial salva com sucesso!');
+          }}
+        />
       );
     }
 
@@ -3105,8 +3508,8 @@ export default function App() {
                       <input type="text" placeholder="Nome" value={newProfName} onChange={(e) => setNewProfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
                       {newProfRole === 'prof' && (
                         <div className="grid grid-cols-2 gap-2">
-                          <select value={newProfBelt} onChange={(e) => setNewProfBelt(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">{ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}</select>
-                          <input type="number" min={0} max={6} placeholder="Graus" value={newProfDegrees} onChange={(e) => setNewProfDegrees(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
+                          <select value={newProfBelt} onChange={(e) => setNewProfBelt(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm">{ADULT_BELTS.map(b => <option key={b.id} value={b.id}>Faixa {b.name}</option>)}</select>
+                          <input type="number" min={0} max={6} placeholder="Graus" value={newProfDegrees} onChange={(e) => setNewProfDegrees(e.target.value)} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" />
                         </div>
                       )}
                       <button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Adicionar e Gerar Acesso</button>
@@ -3228,7 +3631,7 @@ export default function App() {
                 <div key={st.id} className={`bg-slate-900 border rounded-2xl p-3.5 flex items-center justify-between gap-2 ${fin.paymentStatus === 'Vencido' ? 'border-red-500/40' : 'border-slate-800'}`}>
                   <div>
                     <div className="font-bold text-sm text-white">{st.name} {fin.isDependent && <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full ml-1">Dependente de {fin.titular.name}</span>} {fin.paymentStatus === 'Vencido' && <span className="text-[10px] bg-red-500/20 text-red-300 px-2 py-0.5 rounded-full ml-1">Vencido</span>}</div>
-                    <div className="text-xs text-slate-400">{fin.isDependent ? `R$ 0,00 (Responsável: ${fin.titular.name}) • ${fin.paymentStatus}` : `R$ ${fin.chargeAmount},00 • Venc. dia ${st.dueDay} • ${fin.paymentStatus}`}{fin.lastPaidDate ? ` • Pago em ${fin.lastPaidDate}` : ''}{fin.lastPaidBy ? ` (${fin.lastPaidBy})` : ''}</div>
+                    <div className="text-xs text-slate-400">{fin.isDependent ? `R$ 0,00 (Responsável: ${fin.titular.name}) • ${fin.paymentStatus}` : `R$ ${fin.chargeAmount},00 • Venc. dia ${st.dueDay} • ${fin.paymentStatus}`}</div>
                   </div>
                   <div className="flex gap-1.5">
                     {fin.isDependent ? <button type="button" onClick={() => openAdminStudentFicha(st)} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Vínculo</button>
@@ -3289,6 +3692,8 @@ export default function App() {
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid sm:grid-cols-2 gap-3 text-xs">
             <div><label className="text-slate-400 block mb-1">Senha Master</label><input type="text" value={config.masterPass} onChange={(e) => saveConfig({ ...config, masterPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
             <div><label className="text-slate-400 block mb-1">Chave Pix</label><input type="text" value={config.pixKey} onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
+            <div><label className="text-slate-400 block mb-1">Login Totem Facial</label><input type="text" value={config.totemLogin || 'totem'} onChange={(e) => saveConfig({ ...config, totemLogin: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
+            <div><label className="text-slate-400 block mb-1">Senha Totem Facial</label><input type="text" value={config.totemPass || 'totem123'} onChange={(e) => saveConfig({ ...config, totemPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
             <div><label className="text-slate-400 block mb-1">Mensalidade Adulto (R$)</label><input type="number" value={config.adultFee} onChange={(e) => saveConfig({ ...config, adultFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
             <div><label className="text-slate-400 block mb-1">Mensalidade Kids (R$)</label><input type="number" value={config.kidsFee} onChange={(e) => saveConfig({ ...config, kidsFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
             <div><label className="text-slate-400 block mb-1">Valor Aula Professor (R$)</label><input type="number" value={config.teacherClassRate ?? 36} onChange={(e) => saveConfig({ ...config, teacherClassRate: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
