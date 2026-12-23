@@ -36,6 +36,7 @@ const FINANCES_STOCK_CLOUD_ID = '__krya_finances_stock__';
 const PREREGS_TABLE = 'Krya_preregs';
 const MEDICAL_REPORT_GRACE_DAYS = 30;
 const REFERRAL_DISCOUNT_PERCENT = 5;
+const TOTEM_ANTI_REBOTE_MS = 5 * 60 * 1000;
 
 const FACE_ANGLES = [
   { id: 'front', label: '1. Frente (olhar direto)' },
@@ -834,7 +835,13 @@ function getAvailableBelts(category, birthDateStr, age) {
 function appendAttendanceRecord(student, label, confirmedBy = 'Tatame/Admin', dateStr = '', scheduleId = '') {
   const prevHistory = Array.isArray(student.attendanceHistory) ? student.attendanceHistory : [];
   const finalDate = dateStr || getTodayDatePtBr();
-  return [{ id: generateUniqueId('att'), date: finalDate, label: label || 'Aula Confirmada', confirmedBy, scheduleId }, ...prevHistory].slice(0, 60);
+  const origin = String(confirmedBy || '').toLowerCase().includes('totem') ? 'totem' : 'manual';
+  return [{ id: generateUniqueId('att'), date: finalDate, label: label || 'Aula Confirmada', confirmedBy, scheduleId, origin }, ...prevHistory].slice(0, 60);
+}
+
+function getAttendanceOriginLabel(att) {
+  if (att?.origin === 'totem' || String(att?.confirmedBy || '').toLowerCase().includes('totem')) return 'Totem Facial';
+  return 'Manual';
 }
 
 function compressImage(file, maxDimension = 300, quality = 0.75) {
@@ -870,7 +877,7 @@ function buildRecoveryMailtoLink(email, name, code, password) {
 }
 
 // =========================================================================
-// COMPONENTE: MODAL DE CAPTURA OBRIGATÓRIA DE 4 ÂNGULOS (BIOMETRIA FACIAL)
+// COMPONENTE: MODAL DE CAPTURA OBRIGATÓRIA DE 4 ÂNGULOS (COM QUALIDADE)
 // =========================================================================
 function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
   const videoRef = useRef(null);
@@ -931,6 +938,14 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 
       if (!det) {
         setErrorMsg('Rosto não detectado. Ajuste a luz e tente novamente.');
+        return;
+      }
+
+      const box = det.detection?.box;
+      const vw = videoRef.current.videoWidth || 640;
+      const vh = videoRef.current.videoHeight || 480;
+      if (!box || box.width < vw * 0.16 || box.height < vh * 0.16) {
+        setErrorMsg('Aproxime mais o rosto da câmera para melhorar a qualidade.');
         return;
       }
 
@@ -1046,7 +1061,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + JANELA -10/+15 + ROSTO NÃO CADASTRADO)
+// COMPONENTE: TOTEM FACIAL (DIAGNÓSTICO, RECARGA, ANTI-REBOTE, -10/+15)
 // =========================================================================
 function FacialTotemPanel({
   students,
@@ -1065,22 +1080,25 @@ function FacialTotemPanel({
   const toleranceRef = useRef(dueToleranceDays); toleranceRef.current = dueToleranceDays;
   const onRegisterRef = useRef(onRegisterAttendance); onRegisterRef.current = onRegisterAttendance;
   const onRegisterTeacherPendingRef = useRef(onRegisterTeacherPending); onRegisterTeacherPendingRef.current = onRegisterTeacherPending;
+  const lastSeenByIdRef = useRef(new Map());
 
-  const [status, setStatus] = useState('loading'); // loading | ready | ok | blocked | already | outside | pending_teacher | unregistered | error
+  const [status, setStatus] = useState('loading');
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
+  const [baseCount, setBaseCount] = useState(0);
   const [retryTick, setRetryTick] = useState(0);
+  const [reloadTick, setReloadTick] = useState(0);
   const cooldownRef = useRef(false);
 
   const biometricsSignature = useMemo(() => {
-    const stSig = students.map(s => `${s.id}:${Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0}:${s.photo ? '1' : '0'}`).join('|');
+    const stSig = students.map(s => `${s.id}:${Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0}`).join('|');
     const prSig = professors
       .filter(p => p.role !== 'admin' && p.role !== 'reception_admin')
-      .map(p => `prof:${p.id}:${Array.isArray(p.faceDescriptors) ? p.faceDescriptors.length : 0}:${p.photo ? '1' : '0'}`)
+      .map(p => `prof:${p.id}:${Array.isArray(p.faceDescriptors) ? p.faceDescriptors.length : 0}`)
       .join('|');
-    return `${stSig}__${prSig}`;
-  }, [students, professors]);
+    return `${stSig}__${prSig}__${reloadTick}`;
+  }, [students, professors, reloadTick]);
 
   useEffect(() => {
     let active = true;
@@ -1125,43 +1143,29 @@ function FacialTotemPanel({
 
   useEffect(() => {
     let active = true;
-    async function rebuildMatcher() {
+    function rebuildMatcher() {
       const faceapi = faceApiRef.current;
       if (!faceapi) return;
       const labeled = [];
 
-      const pushPersonDescriptors = async (person, labelKey) => {
+      const pushPersonDescriptors = (person, labelKey) => {
         const savedDesc = Array.isArray(person.faceDescriptors) ? person.faceDescriptors : [];
         const descriptors = savedDesc
           .map(d => Array.isArray(d?.descriptor) ? new Float32Array(d.descriptor) : null)
           .filter(Boolean);
-
         if (descriptors.length > 0) {
           labeled.push(new faceapi.LabeledFaceDescriptors(labelKey, descriptors));
-          return;
-        }
-
-        if (person.photo) {
-          try {
-            const img = await faceapi.fetchImage(person.photo);
-            const det = await faceapi
-              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
-              .withFaceLandmarks()
-              .withFaceDescriptor();
-            if (det) labeled.push(new faceapi.LabeledFaceDescriptors(labelKey, [det.descriptor]));
-          } catch {}
         }
       };
 
-      for (const st of studentsRef.current) {
-        await pushPersonDescriptors(st, st.id);
-      }
+      for (const st of studentsRef.current) pushPersonDescriptors(st, st.id);
       for (const prof of professorsRef.current) {
         if (prof.role === 'admin' || prof.role === 'reception_admin') continue;
-        await pushPersonDescriptors(prof, `prof:${prof.id}`);
+        pushPersonDescriptors(prof, `prof:${prof.id}`);
       }
 
       if (!active) return;
+      setBaseCount(labeled.length);
       setMatcher(labeled.length > 0 ? new faceapi.FaceMatcher(labeled, 0.55) : null);
     }
     rebuildMatcher();
@@ -1186,7 +1190,6 @@ function FacialTotemPanel({
           setMatchedName('Rosto não cadastrado');
           setStatus('unregistered');
           setStatusMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.');
-
           setTimeout(() => {
             setStatus('ready');
             setStatusMsg('Posicione o rosto em frente à câmera');
@@ -1196,7 +1199,11 @@ function FacialTotemPanel({
           return;
         }
 
-        const now = new Date();
+        const nowMs = Date.now();
+        const prevSeen = lastSeenByIdRef.current.get(bestMatch.label) || 0;
+        if (nowMs - prevSeen < TOTEM_ANTI_REBOTE_MS) return;
+
+        const now = new Date(nowMs);
         const todayStr = getTodayDatePtBr(now);
         const matchedSched = findMatchingScheduleForNow(schedulesRef.current, now);
 
@@ -1206,6 +1213,7 @@ function FacialTotemPanel({
           if (!prof) return;
 
           cooldownRef.current = true;
+          lastSeenByIdRef.current.set(bestMatch.label, nowMs);
           setMatchedName(prof.name);
 
           if (!matchedSched) {
@@ -1234,6 +1242,7 @@ function FacialTotemPanel({
         if (!student) return;
 
         cooldownRef.current = true;
+        lastSeenByIdRef.current.set(bestMatch.label, nowMs);
         setMatchedName(student.name);
 
         const fin = getEffectiveFinancialState(student, currentList, toleranceRef.current);
@@ -1293,8 +1302,12 @@ function FacialTotemPanel({
         <div className="flex items-center gap-2">
           <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
           <span className="font-black text-sm tracking-wide">KRYA BJJ • TOTEM</span>
+          <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-black/50 border border-white/20">Base: {baseCount}</span>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setReloadTick(t => t + 1)} className="px-2.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25">
+            Recarregar Base
+          </button>
           {status === 'error' && (
             <button type="button" onClick={() => setRetryTick(t => t + 1)} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
               Tentar Novamente
@@ -1342,7 +1355,9 @@ function FacialTotemPanel({
         <div className="relative flex-1 w-full bg-black overflow-hidden">
           <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" />
           <div className="absolute inset-x-0 bottom-0 z-10 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
-            <p className="text-lg font-black text-amber-300 drop-shadow">{statusMsg}</p>
+            <p className="text-lg font-black text-amber-300 drop-shadow">
+              {baseCount === 0 && status === 'ready' ? 'Base facial vazia — cadastre os 4 ângulos no app' : statusMsg}
+            </p>
           </div>
         </div>
       )}
@@ -1598,6 +1613,7 @@ export default function App() {
   const [editingProf, setEditingProf] = useState(null);
   const [editingPreReg, setEditingPreReg] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmBulkResetCategory, setConfirmBulkResetCategory] = useState('');
 
   const [newProfName, setNewProfName] = useState('');
   const [newProfRole, setNewProfRole] = useState('prof');
@@ -1832,8 +1848,11 @@ export default function App() {
           if (payload.eventType === 'DELETE') { if (payload.old?.id) setStudents(prev => prev.filter(x => x.id !== payload.old.id)); return; }
           const rec = extractRecord(payload.new);
           if (rec?.id) {
-            const normRec = { ...rec, pendingCheckins: getStudentPendingCheckins(rec) };
-            setStudents(prev => prev.some(x => x.id === normRec.id) ? prev.map(x => x.id === normRec.id ? normRec : x) : [...prev, normRec]);
+            setStudents(prev => {
+              const existing = prev.find(x => x.id === rec.id);
+              const merged = buildMergedStudent(existing, rec);
+              return existing ? prev.map(x => x.id === rec.id ? merged : x) : [...prev, merged];
+            });
           }
         })
         .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (payload) => {
@@ -2010,6 +2029,59 @@ export default function App() {
     }).catch(() => {});
     return studentSaveQueueRef.current;
   }, [actorName, config.dueToleranceDays, currentStudent?.id, isAnyAdminSession]);
+
+  const handleBulkResetBiometricsByCategory = async (categoryFilter) => {
+    const targets = studentsRef.current.filter(s => {
+      if (categoryFilter === 'todos') return true;
+      if (categoryFilter === 'kids') return isKidsOrJuvenilCategory(s.category);
+      return s.category === categoryFilter;
+    });
+    if (targets.length === 0) {
+      notifyInfoToast('Nenhum aluno encontrado para resetar.');
+      return;
+    }
+    const updatedList = studentsRef.current.map(s =>
+      targets.some(t => t.id === s.id) ? { ...s, facePhotos: [], faceDescriptors: [] } : s
+    );
+    studentsRef.current = updatedList;
+    setStudents(updatedList);
+    for (const t of targets) {
+      await persistRawStudentToCloud({ ...t, facePhotos: [], faceDescriptors: [] });
+    }
+    await recordAuditLog('RESET_BIOMETRIA_MASSA', `${actorName} resetou a biometria facial de ${targets.length} aluno(s) (${categoryFilter})`);
+    setConfirmBulkResetCategory('');
+    notifyInfoToast(`Biometria resetada para ${targets.length} aluno(s).`);
+  };
+
+  const handleApproveAllTeacherCheckins = async () => {
+    if (pendingTeacherCheckinEntries.length === 0) return;
+    const comp = getCurrentCompetence();
+    let count = 0;
+    for (const prof of professorsRef.current) {
+      const queue = getProfessorPendingCheckins(prof);
+      if (queue.length === 0) continue;
+      const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
+      const newHistory = queue.map(chk => ({
+        id: generateUniqueId('prof_att'),
+        date: chk.date || getTodayDatePtBr(),
+        competence: comp,
+        scheduleId: chk.scheduleId || '',
+        label: chk.label,
+        amount: unitRate
+      }));
+      count += queue.length;
+      await saveProfessor({
+        ...prof,
+        taughtHistory: [...newHistory, ...(prof.taughtHistory || [])],
+        pendingTeacherCheckins: [],
+        pendingTeacherCheckin: null
+      });
+    }
+    if (count > 0) {
+      await recordAuditLog('APROVA_AULA_LOTE', `${actorName} aprovou ${count} aula(s) pendente(s) de professores em lote`);
+      notifyInfoToast(`${count} aula(s) de professores aprovadas!`);
+    }
+  };
 
   const handleQueueStudentCheckin = async (studentObj, scheduleObj, occDate) => {
     const liveFin = getEffectiveFinancialState(studentObj, studentsRef.current, config.dueToleranceDays);
@@ -2669,7 +2741,15 @@ export default function App() {
                   <div className="font-bold text-emerald-400 flex items-center justify-between"><span className="flex items-center gap-1.5"><History className="w-3.5 h-3.5" /> Histórico de Treinos (Dias e Horários)</span><span>{(editingStudent.attendanceHistory || []).length} aula(s)</span></div>
                   {!(editingStudent.attendanceHistory || []).length ? <p className="text-[11px] text-slate-400">Nenhuma presença confirmada registrada ainda.</p> : (
                     <div className="space-y-1 max-h-36 overflow-y-auto pr-1">
-                      {(editingStudent.attendanceHistory || []).map(att => <div key={att.id} className="bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"><span className="text-white truncate">{att.label}</span><span className="text-emerald-400 font-mono shrink-0">{att.date}</span></div>)}
+                      {(editingStudent.attendanceHistory || []).map(att => (
+                        <div key={att.id} className="bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                          <div className="min-w-0 flex items-center gap-1.5">
+                            <span className="text-white truncate">{att.label}</span>
+                            <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold shrink-0 ${getAttendanceOriginLabel(att) === 'Totem Facial' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-300'}`}>{getAttendanceOriginLabel(att)}</span>
+                          </div>
+                          <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -3100,7 +3180,12 @@ export default function App() {
         {recentAttendance.length > 0 && (
           <div className="pt-2 border-t border-slate-800 space-y-1">
             <div className="flex items-center justify-between text-[10px] font-bold text-slate-400 uppercase"><span>Últimos treinos (data e horário)</span><button type="button" onClick={() => { pushNavState({ studentTab: 'historico' }); setStudentTab('historico'); }} className="text-amber-400 underline">Ver histórico completo</button></div>
-            {recentAttendance.map(att => <div key={att.id} className="text-[11px] text-slate-300 flex justify-between gap-2"><span className="truncate">{att.label}</span><span className="text-emerald-400 font-mono shrink-0">{att.date}</span></div>)}
+            {recentAttendance.map(att => (
+              <div key={att.id} className="text-[11px] text-slate-300 flex justify-between gap-2">
+                <span className="truncate">{att.label} <span className="text-[9px] text-emerald-400">[{getAttendanceOriginLabel(att)}]</span></span>
+                <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -3132,7 +3217,18 @@ export default function App() {
             <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-3">
               <div className="flex items-center justify-between"><h2 className="text-sm font-black text-amber-400 flex items-center gap-1.5"><History className="w-4 h-4" /> Meu Histórico de Treinos</h2><span className="text-xs font-mono text-emerald-400">{allAttendance.length} aula(s)</span></div>
               {allAttendance.length === 0 ? <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 text-center text-xs text-slate-400">Você ainda não possui presenças confirmadas no histórico.</div> : (
-                <div className="space-y-2">{allAttendance.map(att => <div key={att.id} className="bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs"><div className="min-w-0"><div className="font-bold text-white truncate">{att.label}</div><div className="text-[11px] text-slate-400">Confirmado por: {att.confirmedBy || 'Tatame'}</div></div><span className="text-emerald-400 font-mono font-bold shrink-0">{att.date}</span></div>)}</div>
+                <div className="space-y-2">{allAttendance.map(att => (
+                  <div key={att.id} className="bg-slate-950 border border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-bold text-white truncate flex items-center gap-1.5">
+                        <span className="truncate">{att.label}</span>
+                        <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold shrink-0 ${getAttendanceOriginLabel(att) === 'Totem Facial' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-300'}`}>{getAttendanceOriginLabel(att)}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">Confirmado por: {att.confirmedBy || 'Tatame'}</div>
+                    </div>
+                    <span className="text-emerald-400 font-mono font-bold shrink-0">{att.date}</span>
+                  </div>
+                ))}</div>
               )}
             </div>
           )}
@@ -3265,7 +3361,12 @@ export default function App() {
             <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-3 my-auto max-h-[85vh] overflow-y-auto">
               <div className="flex items-center justify-between"><div><h3 className="font-bold text-base text-amber-400">Treinos de {viewingMateStudent.name}</h3><p className="text-[11px] text-slate-400">Dias e horários confirmados</p></div><button type="button" onClick={() => setViewingMateHistoryId(null)} className="p-1.5 rounded-lg bg-slate-800 text-slate-400"><X className="w-4 h-4" /></button></div>
               {!(viewingMateStudent.attendanceHistory || []).length ? <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 text-center text-xs text-slate-400">Nenhuma presença confirmada registrada ainda.</div> : (
-                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">{(viewingMateStudent.attendanceHistory || []).map(att => <div key={att.id} className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs"><span className="text-white truncate">{att.label}</span><span className="text-emerald-400 font-mono shrink-0">{att.date}</span></div>)}</div>
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">{(viewingMateStudent.attendanceHistory || []).map(att => (
+                  <div key={att.id} className="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="text-white truncate">{att.label} <span className="text-[9px] text-emerald-400">[{getAttendanceOriginLabel(att)}]</span></span>
+                    <span className="text-emerald-400 font-mono shrink-0">{att.date}</span>
+                  </div>
+                ))}</div>
               )}
               <button type="button" onClick={() => setViewingMateHistoryId(null)} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Fechar</button>
             </div>
@@ -3568,6 +3669,11 @@ export default function App() {
 
               {adminView === 'presencas' && (
                 <div className="space-y-2.5">
+                  {pendingTeacherCheckinEntries.length > 0 && (
+                    <button type="button" onClick={handleApproveAllTeacherCheckins} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">
+                      Aprovar Todas as Aulas Pendentes de Professores ({pendingTeacherCheckinEntries.length})
+                    </button>
+                  )}
                   {pendingTeacherCheckinEntries.map(({ prof, checkin }) => {
                     const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
                     return (
@@ -3746,6 +3852,11 @@ export default function App() {
 
         {activeTab === 'horarios' && (
           <div className="space-y-4">
+            {pendingTeacherCheckinEntries.length > 0 && (
+              <button type="button" onClick={handleApproveAllTeacherCheckins} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-black text-xs">
+                Aprovar Todas as Aulas Pendentes de Professores ({pendingTeacherCheckinEntries.length})
+              </button>
+            )}
             {pendingTeacherCheckinEntries.map(({ prof, checkin }) => {
               const unitRate = Math.max(0, Number(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0);
               return (
@@ -3909,15 +4020,47 @@ export default function App() {
         )}
 
         {activeTab === 'config' && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid sm:grid-cols-2 gap-3 text-xs">
-            <div><label className="text-slate-400 block mb-1">Senha Master</label><input type="text" value={config.masterPass} onChange={(e) => saveConfig({ ...config, masterPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
-            <div><label className="text-slate-400 block mb-1">Chave Pix</label><input type="text" value={config.pixKey} onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
-            <div><label className="text-slate-400 block mb-1">Login Totem Facial</label><input type="text" value={config.totemLogin || 'totem'} onChange={(e) => saveConfig({ ...config, totemLogin: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
-            <div><label className="text-slate-400 block mb-1">Senha Totem Facial</label><input type="text" value={config.totemPass || 'totem123'} onChange={(e) => saveConfig({ ...config, totemPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
-            <div><label className="text-slate-400 block mb-1">Mensalidade Adulto (R$)</label><input type="number" value={config.adultFee} onChange={(e) => saveConfig({ ...config, adultFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
-            <div><label className="text-slate-400 block mb-1">Mensalidade Kids (R$)</label><input type="number" value={config.kidsFee} onChange={(e) => saveConfig({ ...config, kidsFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
-            <div><label className="text-slate-400 block mb-1">Valor Aula Professor (R$)</label><input type="number" value={config.teacherClassRate ?? 36} onChange={(e) => saveConfig({ ...config, teacherClassRate: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
-            <div><label className="text-slate-400 block mb-1">Tolerância Vencimento (dias, 0 = rígido)</label><input type="number" min={0} value={config.dueToleranceDays ?? 0} onChange={(e) => saveConfig({ ...config, dueToleranceDays: Math.max(0, Number(e.target.value) || 0) })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+          <div className="space-y-4">
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid sm:grid-cols-2 gap-3 text-xs">
+              <div><label className="text-slate-400 block mb-1">Senha Master</label><input type="text" value={config.masterPass} onChange={(e) => saveConfig({ ...config, masterPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+              <div><label className="text-slate-400 block mb-1">Chave Pix</label><input type="text" value={config.pixKey} onChange={(e) => saveConfig({ ...config, pixKey: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
+              <div><label className="text-slate-400 block mb-1">Login Totem Facial</label><input type="text" value={config.totemLogin || 'totem'} onChange={(e) => saveConfig({ ...config, totemLogin: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
+              <div><label className="text-slate-400 block mb-1">Senha Totem Facial</label><input type="text" value={config.totemPass || 'totem123'} onChange={(e) => saveConfig({ ...config, totemPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div>
+              <div><label className="text-slate-400 block mb-1">Mensalidade Adulto (R$)</label><input type="number" value={config.adultFee} onChange={(e) => saveConfig({ ...config, adultFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+              <div><label className="text-slate-400 block mb-1">Mensalidade Kids (R$)</label><input type="number" value={config.kidsFee} onChange={(e) => saveConfig({ ...config, kidsFee: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+              <div><label className="text-slate-400 block mb-1">Valor Aula Professor (R$)</label><input type="number" value={config.teacherClassRate ?? 36} onChange={(e) => saveConfig({ ...config, teacherClassRate: Number(e.target.value) || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+              <div><label className="text-slate-400 block mb-1">Tolerância Vencimento (dias, 0 = rígido)</label><input type="number" min={0} value={config.dueToleranceDays ?? 0} onChange={(e) => saveConfig({ ...config, dueToleranceDays: Math.max(0, Number(e.target.value) || 0) })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div>
+            </div>
+
+            <div className="bg-slate-900 border border-amber-500/30 rounded-2xl p-4 space-y-2.5 text-xs">
+              <div className="font-bold text-amber-300">Resetar Biometria Facial em Massa (por turma)</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  { id: 'Adultos (16+)', label: 'Adultos' },
+                  { id: 'kids', label: 'Kids / Juvenil' },
+                  { id: 'Baby Kids (4-6)', label: 'Baby Kids' },
+                  { id: 'todos', label: 'Todos Alunos' }
+                ].map(item => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setConfirmBulkResetCategory(item.id)}
+                    className="py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-red-950/60 border border-slate-800 hover:border-red-700/60 text-amber-200 font-bold"
+                  >
+                    Resetar {item.label}
+                  </button>
+                ))}
+              </div>
+              {confirmBulkResetCategory && (
+                <div className="bg-red-950/70 border border-red-700 rounded-xl p-3 flex items-center justify-between gap-2">
+                  <span className="text-red-200 font-semibold">Confirmar reset em massa ({confirmBulkResetCategory})?</span>
+                  <div className="flex gap-2 shrink-0">
+                    <button type="button" onClick={() => setConfirmBulkResetCategory('')} className="px-3 py-1.5 rounded-lg bg-slate-800 font-bold">Cancelar</button>
+                    <button type="button" onClick={() => handleBulkResetBiometricsByCategory(confirmBulkResetCategory)} className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-bold">Confirmar</button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
