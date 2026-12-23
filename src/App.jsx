@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createClient } from '@supabase/supabase-js';
 import {
   Users, DollarSign, CheckCircle2, Clock, Search,
@@ -44,36 +44,46 @@ const FACE_ANGLES = [
   { id: 'neutral', label: '4. Neutro / sem óculos' },
 ];
 
-// Loader seguro para face-api.js (não quebra o build da Vercel se o pacote não estiver no package.json)
+let faceApiPromiseCache = null;
+
 async function loadFaceApiRuntime() {
   if (typeof window !== 'undefined' && window.faceapi?.nets) return window.faceapi;
-  try {
-    const pkgName = 'face-api.js';
-    const mod = await import(/* @vite-ignore */ pkgName);
-    const api = mod?.nets ? mod : mod?.default;
-    if (api?.nets) return api;
-  } catch {}
+  if (faceApiPromiseCache) return faceApiPromiseCache;
 
-  if (typeof document !== 'undefined') {
-    await new Promise((resolve, reject) => {
-      const existing = document.querySelector('script[data-krya-faceapi="1"]');
-      if (existing) {
-        if (window.faceapi?.nets) return resolve();
-        existing.addEventListener('load', () => resolve(), { once: true });
-        existing.addEventListener('error', () => reject(new Error('faceapi cdn error')), { once: true });
-        return;
-      }
-      const script = document.createElement('script');
-      script.src = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js';
-      script.async = true;
-      script.dataset.kryaFaceapi = '1';
-      script.onload = () => resolve();
-      script.onerror = () => reject(new Error('faceapi cdn error'));
-      document.head.appendChild(script);
-    });
-    if (window.faceapi?.nets) return window.faceapi;
-  }
-  throw new Error('face-api.js indisponível');
+  faceApiPromiseCache = (async () => {
+    try {
+      const pkgName = 'face-api.js';
+      const mod = await import(/* @vite-ignore */ pkgName);
+      const api = mod?.nets ? mod : mod?.default;
+      if (api?.nets) return api;
+    } catch {}
+
+    if (typeof document !== 'undefined') {
+      await new Promise((resolve, reject) => {
+        const existing = document.querySelector('script[data-krya-faceapi="1"]');
+        if (existing) {
+          if (window.faceapi?.nets) return resolve();
+          existing.addEventListener('load', () => resolve(), { once: true });
+          existing.addEventListener('error', () => reject(new Error('faceapi cdn error')), { once: true });
+          return;
+        }
+        const script = document.createElement('script');
+        script.src = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js';
+        script.async = true;
+        script.dataset.kryaFaceapi = '1';
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error('faceapi cdn error'));
+        document.head.appendChild(script);
+      });
+      if (window.faceapi?.nets) return window.faceapi;
+    }
+    throw new Error('face-api.js indisponível');
+  })().catch((err) => {
+    faceApiPromiseCache = null;
+    throw err;
+  });
+
+  return faceApiPromiseCache;
 }
 
 const DEFAULT_ADMIN_PERMISSIONS = {
@@ -537,8 +547,8 @@ function buildMergedStudent(existing, st) {
     ? (Array.isArray(st.pendingCheckins) ? st.pendingCheckins : [])
     : (st.pendingCheckin !== undefined ? getStudentPendingCheckins(st) : existingQueue);
 
-  const facePhotos = Array.isArray(st.facePhotos) ? st.facePhotos : (existing?.facePhotos || []);
-  const faceDescriptors = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : (existing?.faceDescriptors || []);
+  const facePhotos = st.facePhotos !== undefined ? (Array.isArray(st.facePhotos) ? st.facePhotos : []) : (existing?.facePhotos || []);
+  const faceDescriptors = st.faceDescriptors !== undefined ? (Array.isArray(st.faceDescriptors) ? st.faceDescriptors : []) : (existing?.faceDescriptors || []);
 
   if (existing) {
     return {
@@ -846,13 +856,14 @@ function buildRecoveryMailtoLink(email, name, code, password) {
 // =========================================================================
 function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
   const videoRef = useRef(null);
+  const faceApiRef = useRef(null);
   const [modelsReady, setModelsReady] = useState(false);
   const [activeAngleIdx, setActiveAngleIdx] = useState(0);
   const [captures, setCaptures] = useState(() => Array.isArray(student?.facePhotos) ? student.facePhotos.slice(0, 4) : []);
   const [descriptors, setDescriptors] = useState(() => Array.isArray(student?.faceDescriptors) ? student.faceDescriptors.slice(0, 4) : []);
   const [errorMsg, setErrorMsg] = useState('');
   const [busy, setBusy] = useState(false);
-  const faceApiRef = useRef(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -860,6 +871,8 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
     const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
 
     async function setup() {
+      setErrorMsg('');
+      setModelsReady(false);
       try {
         const faceapi = await loadFaceApiRuntime();
         faceApiRef.current = faceapi;
@@ -885,7 +898,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
       active = false;
       if (stream) stream.getTracks().forEach(t => t.stop());
     };
-  }, []);
+  }, [retryTick]);
 
   const captureAngle = async () => {
     const faceapi = faceApiRef.current;
@@ -973,7 +986,12 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
           <video ref={videoRef} autoPlay muted playsInline className="w-full h-full object-cover scale-x-[-1]" />
         </div>
 
-        {errorMsg && <div className="text-xs text-red-300 bg-red-950/60 border border-red-700/60 rounded-xl p-2.5">{errorMsg}</div>}
+        {errorMsg && (
+          <div className="text-xs text-red-300 bg-red-950/60 border border-red-700/60 rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <span>{errorMsg}</span>
+            <button type="button" onClick={() => setRetryTick(t => t + 1)} className="px-2.5 py-1 rounded-lg bg-red-800 text-white font-bold shrink-0">Tentar</button>
+          </div>
+        )}
 
         <div className="text-[11px] text-slate-400">
           Uso exclusivo para reconhecimento facial na entrada do tatame (não altera sua foto de perfil).
@@ -1010,23 +1028,41 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + BLOQUEIO DISCRETO)
+// COMPONENTE: TOTEM FACIAL (EDGE-TO-EDGE + BLOQUEIO DISCRETO + LIVE REFS)
 // =========================================================================
 function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegisterAttendance, onLogout }) {
   const videoRef = useRef(null);
   const faceApiRef = useRef(null);
+  const studentsRef = useRef(students); studentsRef.current = students;
+  const schedulesRef = useRef(schedules); schedulesRef.current = schedules;
+  const toleranceRef = useRef(dueToleranceDays); toleranceRef.current = dueToleranceDays;
+  const onRegisterRef = useRef(onRegisterAttendance); onRegisterRef.current = onRegisterAttendance;
+
   const [status, setStatus] = useState('loading');
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
   const [matcher, setMatcher] = useState(null);
+  const [retryTick, setRetryTick] = useState(0);
   const cooldownRef = useRef(false);
+
+  const biometricsSignature = useMemo(() => (
+    students
+      .map(s => {
+        const descCount = Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0;
+        const photoFlag = s.photo ? '1' : '0';
+        return `${s.id}:${descCount}:${photoFlag}`;
+      })
+      .join('|')
+  ), [students]);
 
   useEffect(() => {
     let active = true;
     let stream = null;
     const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
 
-    async function init() {
+    async function initCameraAndModels() {
+      setStatus('loading');
+      setStatusMsg('Carregando câmera e reconhecimento facial...');
       try {
         const faceapi = await loadFaceApiRuntime();
         faceApiRef.current = faceapi;
@@ -1035,47 +1071,16 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
           faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
         ]);
-
-        const labeled = [];
-        for (const st of students) {
-          const savedDesc = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : [];
-          const descriptors = savedDesc
-            .map(d => Array.isArray(d?.descriptor) ? new Float32Array(d.descriptor) : null)
-            .filter(Boolean);
-
-          if (descriptors.length > 0) {
-            labeled.push(new faceapi.LabeledFaceDescriptors(st.id, descriptors));
-            continue;
-          }
-
-          if (st.photo) {
-            try {
-              const img = await faceapi.fetchImage(st.photo);
-              const det = await faceapi
-                .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
-                .withFaceLandmarks()
-                .withFaceDescriptor();
-              if (det) labeled.push(new faceapi.LabeledFaceDescriptors(st.id, [det.descriptor]));
-            } catch {}
-          }
-        }
-
-        if (!active) return;
-        if (labeled.length === 0) {
-          setStatus('error');
-          setStatusMsg('Nenhum aluno possui biometria ou foto cadastrada ainda.');
-          return;
-        }
-
-        setMatcher(new faceapi.FaceMatcher(labeled, 0.55));
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
         if (!active) {
           stream.getTracks().forEach(t => t.stop());
           return;
         }
         if (videoRef.current) videoRef.current.srcObject = stream;
-        setStatus('ready');
-        setStatusMsg('Posicione o rosto em frente à câmera');
+        if (active) {
+          setStatus('ready');
+          setStatusMsg('Posicione o rosto em frente à câmera');
+        }
       } catch {
         if (active) {
           setStatus('error');
@@ -1084,12 +1089,47 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
       }
     }
 
-    init();
+    initCameraAndModels();
     return () => {
       active = false;
       if (stream) stream.getTracks().forEach(t => t.stop());
     };
-  }, [students]);
+  }, [retryTick]);
+
+  useEffect(() => {
+    let active = true;
+    async function rebuildMatcher() {
+      const faceapi = faceApiRef.current;
+      if (!faceapi) return;
+      const labeled = [];
+      for (const st of studentsRef.current) {
+        const savedDesc = Array.isArray(st.faceDescriptors) ? st.faceDescriptors : [];
+        const descriptors = savedDesc
+          .map(d => Array.isArray(d?.descriptor) ? new Float32Array(d.descriptor) : null)
+          .filter(Boolean);
+
+        if (descriptors.length > 0) {
+          labeled.push(new faceapi.LabeledFaceDescriptors(st.id, descriptors));
+          continue;
+        }
+
+        if (st.photo) {
+          try {
+            const img = await faceapi.fetchImage(st.photo);
+            const det = await faceapi
+              .detectSingleFace(img, new faceapi.TinyFaceDetectorOptions())
+              .withFaceLandmarks()
+              .withFaceDescriptor();
+            if (det) labeled.push(new faceapi.LabeledFaceDescriptors(st.id, [det.descriptor]));
+          } catch {}
+        }
+      }
+      if (!active) return;
+      setMatcher(labeled.length > 0 ? new faceapi.FaceMatcher(labeled, 0.55) : null);
+    }
+    rebuildMatcher();
+    return () => { active = false; };
+  }, [biometricsSignature, status]);
 
   useEffect(() => {
     const faceapi = faceApiRef.current;
@@ -1106,14 +1146,15 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
         const bestMatch = matcher.findBestMatch(det.descriptor);
         if (bestMatch.label === 'unknown') return;
 
-        const student = students.find(s => s.id === bestMatch.label);
+        const currentList = studentsRef.current;
+        const student = currentList.find(s => s.id === bestMatch.label);
         if (!student) return;
 
         cooldownRef.current = true;
         setMatchedName(student.name);
 
         const todayStr = getTodayDatePtBr();
-        const fin = getEffectiveFinancialState(student, students, dueToleranceDays);
+        const fin = getEffectiveFinancialState(student, currentList, toleranceRef.current);
 
         if (fin.isOverdue || fin.isBlocked) {
           setStatus('blocked');
@@ -1122,7 +1163,7 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
           setStatus('already');
           setStatusMsg(`Presença já registrada hoje (${todayStr})`);
         } else {
-          await onRegisterAttendance(student, todayStr, schedules);
+          await onRegisterRef.current(student, todayStr, schedulesRef.current);
           setStatus('ok');
           setStatusMsg(`Presença confirmada • ${todayStr}`);
         }
@@ -1137,7 +1178,7 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
     }, 800);
 
     return () => clearInterval(interval);
-  }, [matcher, status, students, schedules, dueToleranceDays, onRegisterAttendance]);
+  }, [matcher, status]);
 
   const bgClass =
     status === 'ok' ? 'bg-emerald-600' :
@@ -1158,13 +1199,20 @@ function FacialTotemPanel({ students, schedules, dueToleranceDays = 0, onRegiste
           <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
           <span className="font-black text-sm tracking-wide">KRYA BJJ • TOTEM</span>
         </div>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="px-3.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25"
-        >
-          Sair
-        </button>
+        <div className="flex items-center gap-2">
+          {status === 'error' && (
+            <button type="button" onClick={() => setRetryTick(t => t + 1)} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-black">
+              Tentar Novamente
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onLogout}
+            className="px-3.5 py-1.5 rounded-xl bg-black/40 hover:bg-black/60 text-xs font-bold border border-white/25"
+          >
+            Sair
+          </button>
+        </div>
       </div>
 
       {status === 'ok' || status === 'blocked' || status === 'already' ? (
@@ -1225,7 +1273,7 @@ function BeltVisual({ category, beltId, degrees = 0, behavioral = {} }) {
             <div key={idx} className={`h-full w-2 transition-all ${idx < overlapDegrees || idx < baseDegrees ? 'opacity-100' : 'opacity-20'}`} style={{ backgroundColor: idx < overlapDegrees ? '#ef4444' : '#ffffff' }} />
           ))}
         </div>
-        <div className="relative z-10 w-4 h-full" style={{ backgroundColor: kb.mainHex }} />
+        <div className="w-4 h-full" style={{ backgroundColor: kb.mainHex }} />
       </div>
       <div className="flex justify-center gap-2 mt-1.5">
         {[
@@ -1782,7 +1830,7 @@ export default function App() {
     }
   };
 
-  const saveStudent = (st, auditMeta = null) => {
+  const saveStudent = useCallback((st, auditMeta = null) => {
     studentSaveQueueRef.current = studentSaveQueueRef.current.then(async () => {
       const existing = studentsRef.current.find(x => x.id === st.id);
       let mergedStudent = buildMergedStudent(existing, st);
@@ -1811,13 +1859,7 @@ export default function App() {
       const currentCycleKey = getDueCycleKey(mergedStudent.dueDay, now);
       const reachedDueDate = now.getDate() >= Math.min(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), (Number(mergedStudent.dueDay) || 5) + (Number(config.dueToleranceDays) || 0));
       if (mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia' && reachedDueDate) {
-        mergedStudent = { ...mergedStudent, lastUnblockedCycleKey: currentCycleKey, paidCompetence: getCurrentCompetence(now) };
-      }
-
-      const finCheck = getEffectiveFinancialState(mergedStudent, studentsRef.current, config.dueToleranceDays);
-      if (finCheck.isOverdue || finCheck.isBlocked) {
-        const prevQueue = getStudentPendingCheckins(existing);
-        mergedStudent = { ...mergedStudent, pendingCheckins: prevQueue, pendingCheckin: prevQueue[0] || null };
+        mergedStudent = { ...mergedStudent, lastUnblockedCycleKey: currentCycleKey, paidCompetence: getCurrentCompetence(now), pendingPaymentMethod: '' };
       }
 
       if (mergedStudent.paymentStatus === 'Em dia' && mergedStudent.referralDiscountPending && !mergedStudent.referralDiscountUsed) {
@@ -1859,7 +1901,7 @@ export default function App() {
       else if (!existing) await recordAuditLog('CADASTRO_ALUNO', `${actorName} cadastrou o aluno ${mergedStudent.name} (${mergedStudent.code})`);
     }).catch(() => {});
     return studentSaveQueueRef.current;
-  };
+  }, [actorName, config.dueToleranceDays, currentStudent?.id, isAnyAdminSession]);
 
   const handleQueueStudentCheckin = async (studentObj, scheduleObj, occDate) => {
     const liveFin = getEffectiveFinancialState(studentObj, studentsRef.current, config.dueToleranceDays);
@@ -1939,7 +1981,7 @@ export default function App() {
       taughtHistory: [{
         id: generateUniqueId('prof_att'),
         date: checkinItem.date || getTodayDatePtBr(),
-        competence: currentCompetence,
+        competence: getCurrentCompetence(),
         label: checkinItem.label,
         amount: unitRate
       }, ...(profObj.taughtHistory || [])],
@@ -2362,6 +2404,7 @@ export default function App() {
                 if (roleFam === 'titular' && !editCalcFamily.isValidFamily) { notifySyncError('O Plano Familiar exige pelo menos 2 pessoas (Adultos + Kids).'); return; }
                 const nextPaidComp = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.paidCompetence || currentCompetence) : '';
                 const nextLastPaidDate = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10)) : '';
+                const nextPendingMethod = editingStudent.paymentStatus === 'Em dia' ? '' : (editingStudent.pendingPaymentMethod || '');
                 const prevSt = studentsRef.current.find(s => s.id === editingStudent.id);
                 const beltChanged = prevSt && prevSt.beltId !== editingStudent.beltId;
                 const lockedClasses = isEditingOwnAdminProfile ? Math.min(Number(editingStudent.classesInCurrentDegree) || 0, Number(prevSt?.classesInCurrentDegree) || 0) : (Number(editingStudent.classesInCurrentDegree) || 0);
@@ -2383,6 +2426,7 @@ export default function App() {
                     dueDay: Number(editingStudent.dueDay) || 5,
                     paidCompetence: nextPaidComp,
                     lastPaidDate: nextLastPaidDate,
+                    pendingPaymentMethod: nextPendingMethod,
                     isPromotedAdmin: Boolean(editingStudent.isPromotedAdmin),
                     adminPermissions: getNormalizedAdminPermissions(editingStudent)
                   },
@@ -3521,10 +3565,11 @@ export default function App() {
                     <div className="grid sm:grid-cols-2 gap-3">
                       {visibleStaff.filter(p => matchesSearchQuery(p, searchNorm)).map(prof => {
                         const pStats = getProfessorMonthlyStats(prof, config.teacherClassRate ?? 36);
+                        const pendingProfCount = getProfessorPendingCheckins(prof).length;
                         return (
                           <div key={prof.id} onClick={() => { pushNavState({ modal: 'profDetail', id: prof.id }); setViewingProfId(prof.id); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-2 cursor-pointer hover:border-amber-500/40">
                             <div className="min-w-0">
-                              <div className="font-bold text-sm truncate">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span></div>
+                              <div className="font-bold text-sm truncate">{prof.name} <span className="text-[10px] text-amber-400">({getStaffRoleLabel(prof.role)})</span>{pendingProfCount > 0 && <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-bold">{pendingProfCount} pend.</span>}</div>
                               <div className="text-xs text-slate-400 truncate">Faixa {prof.beltId || 'preta'} ({prof.degrees || 0}º) • {pStats.currentClasses} aula(s) no mês</div>
                               <div className="text-[11px] text-emerald-400 mt-0.5">Toque para ver aulas, datas e horários</div>
                             </div>
