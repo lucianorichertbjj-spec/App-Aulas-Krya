@@ -1346,22 +1346,31 @@ function FacialTotemPanel({
         lastSeenByIdRef.current.set(bestMatch.label, nowMs);
         setMatchedName(student.name);
 
-        const fin = getEffectiveFinancialState(student, currentList, toleranceRef.current);
+        let latestStudent = student;
+        if (supabase) {
+          try {
+            const { data } = await supabase.from('krya_students').select('*').eq('id', student.id).maybeSingle();
+            const cloudStudent = extractRecord(data);
+            if (cloudStudent?.id) latestStudent = buildMergedStudent(latestStudent, cloudStudent);
+          } catch {}
+        }
+
+        const fin = getEffectiveFinancialState(latestStudent, currentList, toleranceRef.current);
 
         if (fin.isOverdue || fin.isBlocked) {
           setStatus('blocked');
           setStatusMsg('Procure o professor ou administrador.');
           speakTotemMessage('Acesso bloqueado. Procure o professor ou administrador.', voiceEnabledRef.current);
-        } else if (hasStudentAttendanceOnDate(student, todayStr)) {
+        } else if (hasStudentAttendanceOnDate(latestStudent, todayStr)) {
           setStatus('already');
-          setStatusMsg(`Presença já registrada hoje (${todayStr})`);
+          setStatusMsg(`Você já fez a presença nesse dia (${todayStr}).`);
           speakTotemMessage('Presença já registrada hoje.', voiceEnabledRef.current);
         } else if (!matchedSched) {
           setStatus('outside');
           setStatusMsg('Fora do horário de check-in (-10/+15 min).');
           speakTotemMessage('Fora do horário de check-in.', voiceEnabledRef.current);
         } else {
-          await onRegisterRef.current(student, todayStr, matchedSched);
+          await onRegisterRef.current(latestStudent, todayStr, matchedSched);
           setStatus('ok');
           setStatusMsg(`Presença confirmada • ${matchedSched.time} (${todayStr})`);
           speakTotemMessage('Presença confirmada.', voiceEnabledRef.current);
@@ -1478,6 +1487,8 @@ function FacialTotemPanel({
                 ? 'Aula Registrada (Pendente)'
                 : status === 'unregistered'
                 ? 'Rosto não cadastrado'
+                : status === 'already'
+                ? 'Presença já registrada hoje'
                 : statusMsg}
             </p>
             {status === 'blocked' && (
@@ -1485,7 +1496,7 @@ function FacialTotemPanel({
                 Procure o professor ou administrador.
               </p>
             )}
-            {(status === 'pending_teacher' || status === 'unregistered') && (
+            {(status === 'pending_teacher' || status === 'unregistered' || status === 'already') && (
               <p className="text-base font-semibold text-white/90">
                 {statusMsg}
               </p>
@@ -2216,16 +2227,27 @@ export default function App() {
   };
 
   const handleQueueStudentCheckin = async (studentObj, scheduleObj, occDate) => {
-    const liveFin = getEffectiveFinancialState(studentObj, studentsRef.current, config.dueToleranceDays);
+    let latestStudent = studentsRef.current.find(s => s.id === studentObj.id) || studentObj;
+
+    if (supabase) {
+      try {
+        const { data } = await supabase.from('krya_students').select('*').eq('id', studentObj.id).maybeSingle();
+        const cloudStudent = extractRecord(data);
+        if (cloudStudent?.id) latestStudent = buildMergedStudent(latestStudent, cloudStudent);
+      } catch {}
+    }
+
+    const liveFin = getEffectiveFinancialState(latestStudent, studentsRef.current, config.dueToleranceDays);
     if (liveFin.isBlocked || liveFin.isOverdue) {
       notifySyncError('Mensalidade vencida: presença bloqueada.');
       return;
     }
-    if (hasStudentAttendanceOnDate(studentObj, occDate)) {
-      notifySyncError(`Você já possui presença marcada ou registrada no dia ${occDate} (1 por dia).`);
+    if (hasStudentAttendanceOnDate(latestStudent, occDate)) {
+      notifySyncError(`Você já fez a presença nesse dia (${occDate}).`);
       return;
     }
-    const queue = getStudentPendingCheckins(studentObj);
+
+    const queue = getStudentPendingCheckins(latestStudent);
     const newItem = {
       id: generateUniqueId('chk'),
       scheduleId: scheduleObj.id,
@@ -2233,7 +2255,7 @@ export default function App() {
       date: occDate
     };
     const nextQueue = [...queue, newItem];
-    await saveStudent({ ...studentObj, pendingCheckins: nextQueue, pendingCheckin: nextQueue[0] || null });
+    await saveStudent({ ...latestStudent, pendingCheckins: nextQueue, pendingCheckin: nextQueue[0] || null });
     notifyInfoToast(`Presença enviada para ${occDate} às ${scheduleObj.time}!`);
   };
 
@@ -3100,14 +3122,26 @@ export default function App() {
         dueToleranceDays={config.dueToleranceDays}
         onLogout={handleLogout}
         onRegisterAttendance={async (student, todayStr, matchedSched) => {
+          let latestStudent = studentsRef.current.find(s => s.id === student.id) || student;
+
+          if (supabase) {
+            try {
+              const { data } = await supabase.from('krya_students').select('*').eq('id', student.id).maybeSingle();
+              const cloudStudent = extractRecord(data);
+              if (cloudStudent?.id) latestStudent = buildMergedStudent(latestStudent, cloudStudent);
+            } catch {}
+          }
+
+          if (hasStudentAttendanceOnDate(latestStudent, todayStr)) return;
+
           const label = matchedSched ? `${matchedSched.time} — ${matchedSched.title} (${matchedSched.tatame})` : 'Check-in Facial (Totem)';
           await saveStudent(
             {
-              ...student,
-              classesInCurrentDegree: (Number(student.classesInCurrentDegree) || 0) + 1,
-              attendanceHistory: appendAttendanceRecord(student, label, 'Totem Facial', todayStr, matchedSched?.id || '')
+              ...latestStudent,
+              classesInCurrentDegree: (Number(latestStudent.classesInCurrentDegree) || 0) + 1,
+              attendanceHistory: appendAttendanceRecord(latestStudent, label, 'Totem Facial', todayStr, matchedSched?.id || '')
             },
-            { type: 'CHECKIN_FACIAL', description: `registrou presença automática via Totem Facial para ${student.name} (${student.code}) em ${todayStr} • ${label}` }
+            { type: 'CHECKIN_FACIAL', description: `registrou presença automática via Totem Facial para ${latestStudent.name} (${latestStudent.code}) em ${todayStr} • ${label}` }
           );
         }}
         onRegisterTeacherPending={async (prof, matchedSched, todayStr) => {
