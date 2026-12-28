@@ -1096,7 +1096,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
 }
 
 // =========================================================================
-// COMPONENTE: TOTEM FACIAL (OVAL + LINHA + VOZ PT-BR + ANTI-REBOTE + -10/+15)
+// COMPONENTE: TOTEM FACIAL (resetTimeoutRef + ensureVideoPlaying + modelsReady)
 // =========================================================================
 function FacialTotemPanel({
   students,
@@ -1108,7 +1108,9 @@ function FacialTotemPanel({
   onLogout
 }) {
   const videoRef = useRef(null);
+  const streamRef = useRef(null);
   const faceApiRef = useRef(null);
+  const resetTimeoutRef = useRef(null);
   const studentsRef = useRef(students); studentsRef.current = students;
   const professorsRef = useRef(professors); professorsRef.current = professors;
   const schedulesRef = useRef(schedules); schedulesRef.current = schedules;
@@ -1118,6 +1120,7 @@ function FacialTotemPanel({
   const lastSeenByIdRef = useRef(new Map());
   const noFaceStreakRef = useRef(0);
 
+  const [modelsReady, setModelsReady] = useState(false);
   const [status, setStatus] = useState('loading');
   const [statusMsg, setStatusMsg] = useState('Carregando câmera e reconhecimento facial...');
   const [matchedName, setMatchedName] = useState('');
@@ -1128,6 +1131,38 @@ function FacialTotemPanel({
   const [retryTick, setRetryTick] = useState(0);
   const [reloadTick, setReloadTick] = useState(0);
   const cooldownRef = useRef(false);
+
+  const ensureVideoPlaying = useCallback(() => {
+    const stream = streamRef.current;
+    const video = videoRef.current;
+    if (!stream || !video) return;
+    const liveTrack = stream.getVideoTracks().find(t => t.readyState === 'live');
+    if (!liveTrack) {
+      setRetryTick(t => t + 1);
+      return;
+    }
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    requestAnimationFrame(() => {
+      video.play().catch(() => {});
+    });
+  }, []);
+
+  const scheduleReturnToReady = useCallback(() => {
+    if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+    resetTimeoutRef.current = setTimeout(() => {
+      cooldownRef.current = false;
+      setMatchedName('');
+      setStatus('ready');
+      setStatusMsg('Posicione o rosto em frente à câmera');
+      ensureVideoPlaying();
+    }, 3500);
+  }, [ensureVideoPlaying]);
+
+  useEffect(() => () => {
+    if (resetTimeoutRef.current) clearTimeout(resetTimeoutRef.current);
+  }, []);
 
   const biometricsSignature = useMemo(() => {
     const stSig = students.map(s => `${s.id}:${Array.isArray(s.faceDescriptors) ? s.faceDescriptors.length : 0}`).join('|');
@@ -1148,10 +1183,10 @@ function FacialTotemPanel({
 
   useEffect(() => {
     let active = true;
-    let stream = null;
     const MODEL_URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
 
     async function initCameraAndModels() {
+      setModelsReady(false);
       setStatus('loading');
       setStatusMsg('Carregando câmera e reconhecimento facial...');
       try {
@@ -1162,18 +1197,29 @@ function FacialTotemPanel({
           faceapi.nets.faceLandmark68Net.loadFromUri(MODEL_URL),
           faceapi.nets.faceRecognitionNet.loadFromUri(MODEL_URL),
         ]);
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+
+        let stream = streamRef.current;
+        const hasActiveTrack = stream && stream.getVideoTracks().some(t => t.readyState === 'live');
+        if (!hasActiveTrack) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+          streamRef.current = stream;
+        }
         if (!active) {
           stream.getTracks().forEach(t => t.stop());
           return;
         }
-        if (videoRef.current) videoRef.current.srcObject = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
         if (active) {
+          setModelsReady(true);
           setStatus('ready');
           setStatusMsg('Posicione o rosto em frente à câmera');
         }
       } catch {
         if (active) {
+          setModelsReady(false);
           setStatus('error');
           setStatusMsg('Erro ao acessar a câmera ou carregar o leitor facial.');
         }
@@ -1183,15 +1229,22 @@ function FacialTotemPanel({
     initCameraAndModels();
     return () => {
       active = false;
-      if (stream) stream.getTracks().forEach(t => t.stop());
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop());
+        streamRef.current = null;
+      }
     };
   }, [retryTick]);
+
+  useEffect(() => {
+    if (status === 'ready') ensureVideoPlaying();
+  }, [status, ensureVideoPlaying]);
 
   useEffect(() => {
     let active = true;
     function rebuildMatcher() {
       const faceapi = faceApiRef.current;
-      if (!faceapi) return;
+      if (!faceapi || !modelsReady) return;
       const labeled = [];
 
       const pushPersonDescriptors = (person, labelKey) => {
@@ -1216,13 +1269,13 @@ function FacialTotemPanel({
     }
     rebuildMatcher();
     return () => { active = false; };
-  }, [biometricsSignature, status]);
+  }, [biometricsSignature, modelsReady]);
 
   useEffect(() => {
     const faceapi = faceApiRef.current;
-    if (!matcher || status !== 'ready' || !faceapi) return;
+    if (!matcher || !modelsReady || status !== 'ready' || !faceapi) return;
     const interval = setInterval(async () => {
-      if (cooldownRef.current || !videoRef.current || videoRef.current.readyState !== 4) return;
+      if (cooldownRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
       try {
         const det = await faceapi
           .detectSingleFace(videoRef.current, new faceapi.TinyFaceDetectorOptions())
@@ -1245,12 +1298,7 @@ function FacialTotemPanel({
           setStatus('unregistered');
           setStatusMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.');
           speakTotemMessage('Rosto não cadastrado. Procure a equipe.', voiceEnabledRef.current);
-          setTimeout(() => {
-            setStatus('ready');
-            setStatusMsg('Posicione o rosto em frente à câmera');
-            setMatchedName('');
-            cooldownRef.current = false;
-          }, 3500);
+          scheduleReturnToReady();
           return;
         }
 
@@ -1286,12 +1334,7 @@ function FacialTotemPanel({
             speakTotemMessage('Aula registrada. Aguardando aprovação.', voiceEnabledRef.current);
           }
 
-          setTimeout(() => {
-            setStatus('ready');
-            setStatusMsg('Posicione o rosto em frente à câmera');
-            setMatchedName('');
-            cooldownRef.current = false;
-          }, 3500);
+          scheduleReturnToReady();
           return;
         }
 
@@ -1324,25 +1367,20 @@ function FacialTotemPanel({
           speakTotemMessage('Presença confirmada.', voiceEnabledRef.current);
         }
 
-        setTimeout(() => {
-          setStatus('ready');
-          setStatusMsg('Posicione o rosto em frente à câmera');
-          setMatchedName('');
-          cooldownRef.current = false;
-        }, 3500);
+        scheduleReturnToReady();
       } catch {}
     }, 800);
 
     return () => clearInterval(interval);
-  }, [matcher, status]);
+  }, [matcher, modelsReady, status, scheduleReturnToReady]);
 
-  const bgClass =
+  const resultBgClass =
     status === 'ok' ? 'bg-emerald-600' :
     status === 'pending_teacher' ? 'bg-sky-700' :
     status === 'blocked' ? 'bg-red-700' :
     status === 'unregistered' ? 'bg-slate-800' :
     status === 'already' || status === 'outside' ? 'bg-amber-600' :
-    'bg-zinc-950';
+    '';
 
   const showResultScreen =
     status === 'ok' ||
@@ -1354,13 +1392,13 @@ function FacialTotemPanel({
 
   return (
     <div
-      className={`fixed inset-0 h-dvh w-screen ${bgClass} text-white flex flex-col justify-between select-none transition-colors duration-300 overflow-hidden`}
+      className="fixed inset-0 h-dvh w-screen bg-zinc-950 text-white flex flex-col justify-between select-none overflow-hidden"
       style={{
         paddingTop: 'env(safe-area-inset-top)',
         paddingBottom: 'env(safe-area-inset-bottom)'
       }}
     >
-      <div className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/70 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
+      <div className="absolute top-0 inset-x-0 z-30 flex items-center justify-between px-4 py-3 bg-gradient-to-b from-black/75 to-transparent" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 12px)' }}>
         <div className="flex items-center gap-2">
           <img src="/logo-krya.jpg" alt="Krya BJJ" className="w-9 h-9 rounded-xl bg-black p-0.5 border border-white/20" />
           <span className="font-black text-sm tracking-wide">KRYA BJJ • TOTEM</span>
@@ -1397,64 +1435,64 @@ function FacialTotemPanel({
         </div>
       </div>
 
-      {showResultScreen ? (
-        <div className="flex-1 flex flex-col items-center justify-center text-center space-y-3 px-6">
-          {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
-          {status === 'pending_teacher' && <Clock className="w-28 h-28 mx-auto text-white" />}
-          {status === 'blocked' && <AlertCircle className="w-28 h-28 mx-auto text-white" />}
-          {status === 'unregistered' && <Camera className="w-28 h-28 mx-auto text-amber-300" />}
-          {(status === 'already' || status === 'outside') && <Clock className="w-28 h-28 mx-auto text-white" />}
-          <h1 className="text-4xl font-black tracking-tight">{matchedName}</h1>
-          <p className="text-2xl font-black">
-            {status === 'blocked'
-              ? 'Acesso Bloqueado'
-              : status === 'pending_teacher'
-              ? 'Aula Registrada (Pendente)'
-              : status === 'unregistered'
-              ? 'Rosto não cadastrado'
-              : statusMsg}
+      <div className="relative flex-1 w-full bg-black overflow-hidden">
+        <style>{`
+          @keyframes kryaScanLine {
+            0% { top: 8%; opacity: 0.35; }
+            50% { top: 90%; opacity: 1; }
+            100% { top: 8%; opacity: 0.35; }
+          }
+        `}</style>
+        <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+          <div
+            className="relative w-60 h-80 sm:w-64 sm:h-84 rounded-[50%] border-2 border-amber-400/90 overflow-hidden"
+            style={{ boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.52)' }}
+          >
+            {status === 'ready' && (
+              <div
+                className="absolute inset-x-2 h-0.5 bg-gradient-to-r from-transparent via-amber-300 to-transparent shadow-[0_0_12px_#fcd34d]"
+                style={{ animation: 'kryaScanLine 2.4s ease-in-out infinite' }}
+              />
+            )}
+          </div>
+        </div>
+        <div className="absolute inset-x-0 bottom-0 z-10 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
+          <p className="text-lg font-black text-amber-300 drop-shadow">
+            {baseCount === 0 && status === 'ready' ? 'Base facial vazia — cadastre os 4 ângulos no app' : statusMsg}
           </p>
-          {status === 'blocked' && (
-            <p className="text-base font-semibold text-white/90">
-              Procure o professor ou administrador.
-            </p>
-          )}
-          {(status === 'pending_teacher' || status === 'unregistered') && (
-            <p className="text-base font-semibold text-white/90">
-              {statusMsg}
-            </p>
-          )}
         </div>
-      ) : (
-        <div className="relative flex-1 w-full bg-black overflow-hidden">
-          <style>{`
-            @keyframes kryaScanLine {
-              0% { top: 8%; opacity: 0.35; }
-              50% { top: 90%; opacity: 1; }
-              100% { top: 8%; opacity: 0.35; }
-            }
-          `}</style>
-          <video ref={videoRef} autoPlay muted playsInline className="absolute inset-0 w-full h-full object-cover scale-x-[-1]" />
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-10">
-            <div
-              className="relative w-60 h-80 sm:w-64 sm:h-84 rounded-[50%] border-2 border-amber-400/90 overflow-hidden"
-              style={{ boxShadow: '0 0 0 9999px rgba(0, 0, 0, 0.52)' }}
-            >
-              {status === 'ready' && (
-                <div
-                  className="absolute inset-x-2 h-0.5 bg-gradient-to-r from-transparent via-amber-300 to-transparent shadow-[0_0_12px_#fcd34d]"
-                  style={{ animation: 'kryaScanLine 2.4s ease-in-out infinite' }}
-                />
-              )}
-            </div>
-          </div>
-          <div className="absolute inset-x-0 bottom-0 z-20 px-4 py-6 bg-gradient-to-t from-black/85 via-black/40 to-transparent text-center" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 24px)' }}>
-            <p className="text-lg font-black text-amber-300 drop-shadow">
-              {baseCount === 0 && status === 'ready' ? 'Base facial vazia — cadastre os 4 ângulos no app' : statusMsg}
+
+        {showResultScreen && (
+          <div className={`absolute inset-0 z-20 ${resultBgClass} flex flex-col items-center justify-center text-center space-y-3 px-6 transition-colors duration-300`}>
+            {status === 'ok' && <CheckCircle2 className="w-28 h-28 mx-auto text-white" />}
+            {status === 'pending_teacher' && <Clock className="w-28 h-28 mx-auto text-white" />}
+            {status === 'blocked' && <AlertCircle className="w-28 h-28 mx-auto text-white" />}
+            {status === 'unregistered' && <Camera className="w-28 h-28 mx-auto text-amber-300" />}
+            {(status === 'already' || status === 'outside') && <Clock className="w-28 h-28 mx-auto text-white" />}
+            <h1 className="text-4xl font-black tracking-tight">{matchedName}</h1>
+            <p className="text-2xl font-black">
+              {status === 'blocked'
+                ? 'Acesso Bloqueado'
+                : status === 'pending_teacher'
+                ? 'Aula Registrada (Pendente)'
+                : status === 'unregistered'
+                ? 'Rosto não cadastrado'
+                : statusMsg}
             </p>
+            {status === 'blocked' && (
+              <p className="text-base font-semibold text-white/90">
+                Procure o professor ou administrador.
+              </p>
+            )}
+            {(status === 'pending_teacher' || status === 'unregistered') && (
+              <p className="text-base font-semibold text-white/90">
+                {statusMsg}
+              </p>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }
