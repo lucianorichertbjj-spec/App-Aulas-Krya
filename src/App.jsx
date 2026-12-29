@@ -2126,10 +2126,29 @@ export default function App() {
       }
 
       const now = new Date();
+      const currentComp = getCurrentCompetence(now);
       const currentCycleKey = getDueCycleKey(mergedStudent.dueDay, now);
-      const reachedDueDate = now.getDate() >= Math.min(new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), (Number(mergedStudent.dueDay) || 5) + (Number(config.dueToleranceDays) || 0));
-      if (mergedStudent.paymentStatus === 'Em dia' && existing?.paymentStatus !== 'Em dia' && reachedDueDate) {
-        mergedStudent = { ...mergedStudent, lastUnblockedCycleKey: currentCycleKey, paidCompetence: getCurrentCompetence(now), pendingPaymentMethod: '' };
+      const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+      const dueLimit = Math.min(daysInMonth, (Number(mergedStudent.dueDay) || 5) + (Number(config.dueToleranceDays) || 0));
+      const reachedDueDate = now.getDate() >= dueLimit;
+
+      if (mergedStudent.paymentStatus === 'Em dia') {
+        mergedStudent = {
+          ...mergedStudent,
+          paidCompetence: currentComp,
+          lastPaidDate:
+            mergedStudent.lastPaidDate && mergedStudent.lastPaidDate.startsWith(currentComp)
+              ? mergedStudent.lastPaidDate
+              : now.toISOString().slice(0, 10),
+          lastUnblockedCycleKey: reachedDueDate ? currentCycleKey : (mergedStudent.lastUnblockedCycleKey || ''),
+          pendingPaymentMethod: ''
+        };
+      } else if (existing?.paymentStatus === 'Em dia' && mergedStudent.paymentStatus !== 'Em dia') {
+        mergedStudent = {
+          ...mergedStudent,
+          paidCompetence: '',
+          lastUnblockedCycleKey: ''
+        };
       }
 
       if (mergedStudent.paymentStatus === 'Em dia' && mergedStudent.referralDiscountPending && !mergedStudent.referralDiscountUsed) {
@@ -2739,9 +2758,16 @@ export default function App() {
                 const titularId = roleFam === 'dependente' ? (editingStudent.familyTitularId || '') : '';
                 if (roleFam === 'dependente' && !titularId) { notifySyncError('Selecione o irmão/aluno titular responsável pelo pagamento.'); return; }
                 if (roleFam === 'titular' && !editCalcFamily.isValidFamily) { notifySyncError('O Plano Familiar exige pelo menos 2 pessoas (Adultos + Kids).'); return; }
-                const nextPaidComp = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.paidCompetence || currentCompetence) : '';
-                const nextLastPaidDate = editingStudent.paymentStatus === 'Em dia' ? (editingStudent.lastPaidDate || new Date().toISOString().slice(0, 10)) : '';
-                const nextPendingMethod = editingStudent.paymentStatus === 'Em dia' ? '' : (editingStudent.pendingPaymentMethod || '');
+                const isPaidNow = editingStudent.paymentStatus === 'Em dia';
+                const nowDate = new Date();
+                const nextPaidComp = isPaidNow ? currentCompetence : '';
+                const nextLastPaidDate = isPaidNow
+                  ? (editingStudent.lastPaidDate && editingStudent.lastPaidDate.startsWith(currentCompetence)
+                      ? editingStudent.lastPaidDate
+                      : nowDate.toISOString().slice(0, 10))
+                  : '';
+                const nextUnblockedCycleKey = isPaidNow ? getDueCycleKey(editingStudent.dueDay, nowDate) : '';
+                const nextPendingMethod = isPaidNow ? '' : (editingStudent.pendingPaymentMethod || '');
                 const prevSt = studentsRef.current.find(s => s.id === editingStudent.id);
                 const beltChanged = prevSt && prevSt.beltId !== editingStudent.beltId;
                 const lockedClasses = isEditingOwnAdminProfile ? Math.min(Number(editingStudent.classesInCurrentDegree) || 0, Number(prevSt?.classesInCurrentDegree) || 0) : (Number(editingStudent.classesInCurrentDegree) || 0);
@@ -2763,6 +2789,7 @@ export default function App() {
                     dueDay: Number(editingStudent.dueDay) || 5,
                     paidCompetence: nextPaidComp,
                     lastPaidDate: nextLastPaidDate,
+                    lastUnblockedCycleKey: nextUnblockedCycleKey,
                     pendingPaymentMethod: nextPendingMethod,
                     isPromotedAdmin: Boolean(editingStudent.isPromotedAdmin),
                     adminPermissions: getNormalizedAdminPermissions(editingStudent)
