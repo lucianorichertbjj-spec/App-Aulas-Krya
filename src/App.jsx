@@ -129,11 +129,6 @@ async function loadFaceApiRuntime() {
   if (typeof window !== 'undefined' && window.faceapi?.nets) return window.faceapi;
   if (faceApiPromiseCache) return faceApiPromiseCache;
   faceApiPromiseCache = (async () => {
-    try {
-      const mod = await import(/* @vite-ignore */ 'face-api.js');
-      const api = mod?.nets ? mod : mod?.default;
-      if (api?.nets) return api;
-    } catch {}
     if (typeof document !== 'undefined') {
       await new Promise((res, rej) => {
         const ex = document.querySelector('script[data-krya-faceapi="1"]');
@@ -604,11 +599,11 @@ export default function App() {
   const [loginIn, setLoginIn] = useState(''), [passIn, setPassIn] = useState(''), [loginErr, setLoginErr] = useState('');
   const [tab, setTab] = useState('alunos'), [folder, setFolder] = useState(null), [q, setQ] = useState(''), [finFilter, setFinFilter] = useState('todos');
   const [stSchedId, setStSchedId] = useState(() => sortSched(INITIAL_SCHEDULES)[0]?.id || ''), [stTab, setStTab] = useState('inicio'), [teamCat, setTeamCat] = useState('todos'), [teamQ, setTeamQ] = useState(''), [mateHistId, setMateHistId] = useState(null);
-  const [showRef, setShowRef] = useState(false), [refName, setRefName] = useState(''), [refContact, setRefContact] = useState(''), [refLinkVal, setRefLinkVal] = useState(''), [copiedRef, setCopiedRef] = useState(false);
+  const [showRef, setShowRef] = useState(false), [refLinkVal, setRefLinkVal] = useState(''), [copiedRef, setCopiedRef] = useState(false);
   const [staffSchedId, setStaffSchedId] = useState(() => sortSched(INITIAL_SCHEDULES)[0]?.id || ''), [profTab, setProfTab] = useState('chamada'), [promoMode, setPromoMode] = useState('student'), [admView, setAdmView] = useState('menu'), [admQ, setAdmQ] = useState(''), [admOnlyPend, setAdmOnlyPend] = useState(false), [sharePre, setSharePre] = useState(null);
 
   const [scTime, setScTime] = useState('18:30'), [scTitle, setScTitle] = useState(''), [scTatame, setScTatame] = useState('Tatame 1'), [scDays, setScDays] = useState('Seg a Sex'), [editSc, setEditSc] = useState(null);
-  const [showPrProf, setShowPrProf] = useState(false), [prName, setPrName] = useState(''), [prBirth, setPrBirth] = useState(''), [prPhoto, setPrPhoto] = useState(''), [viewPrId, setViewPrId] = useState(null);
+  const [viewPrId, setViewPrId] = useState(null);
   const [showForgot, setShowForgot] = useState(false), [fEmail, setFEmail] = useState(''), [fVer, setFVer] = useState(''), [fErr, setFErr] = useState(''), [recSt, setRecSt] = useState(null), [searchingRec, setSearchingRec] = useState(false);
 
   const [preTok, setPreTok] = useState(() => initPre?.token || null), [preFb, setPreFb] = useState(() => initPre), [showPreMod, setShowPreMod] = useState(false), [npName, setNpName] = useState(''), [npPhone, setNpPhone] = useState(''), [npEmail, setNpEmail] = useState(''), [doneCreds, setDoneCreds] = useState(null), [subPre, setSubPre] = useState(false);
@@ -630,7 +625,7 @@ export default function App() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const onPop = () => {
-      const hit = [[showRef, () => setShowRef(false)], [mateHistId, () => setMateHistId(null)], [viewPrId, () => setViewPrId(null)], [editSt, () => { setEditSt(null); setDelConf(false); }], [editPr, () => { setEditPr(null); setDelConf(false); }], [editPre, () => { setEditPre(null); setDelConf(false); }], [editSc, () => setEditSc(null)], [showPreMod, () => setShowPreMod(false)], [showPix, () => setShowPix(false)], [showPass, () => setShowPass(false)], [showFamReq, () => setShowFamReq(false)], [showPrProf, () => setShowPrProf(false)], [showInst, () => setShowInst(false)], [paySt, () => setPaySt(null)], [feeSt, () => setFeeSt(null)], [credSt, () => setCredSt(null)]].find(([v]) => Boolean(v));
+      const hit = [[showRef, () => setShowRef(false)], [mateHistId, () => setMateHistId(null)], [viewPrId, () => setViewPrId(null)], [editSt, () => { setEditSt(null); setDelConf(false); }], [editPr, () => { setEditPr(null); setDelConf(false); }], [editPre, () => { setEditPre(null); setDelConf(false); }], [editSc, () => setEditSc(null)], [showPreMod, () => setShowPreMod(false)], [showPix, () => setShowPix(false)], [showPass, () => setShowPass(false)], [showFamReq, () => setShowFamReq(false)], [showInst, () => setShowInst(false)], [paySt, () => setPaySt(null)], [feeSt, () => setFeeSt(null)], [credSt, () => setCredSt(null)]].find(([v]) => Boolean(v));
       if (hit) { hit[1](); return; }
       if (admView !== 'menu') { setAdmView('menu'); setQ(''); setAdmOnlyPend(false); } else if (folder) { setFolder(null); setQ(''); } else if (stTab !== 'inicio') setStTab('inicio'); else if (profTab !== 'chamada') setProfTab('chamada');
     };
