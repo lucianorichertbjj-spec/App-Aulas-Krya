@@ -6,52 +6,121 @@ import {
   X, Calendar, Download, History, ShieldCheck, RefreshCw, Eye, Bell, Gift, Volume2, VolumeX
 } from 'lucide-react';
 
-const envUrl = (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_SUPABASE_URL || import.meta.env.MY_SUPABASE_URL)) || (typeof process !== 'undefined' && process.env && (process.env.VITE_SUPABASE_URL || process.env.MY_SUPABASE_URL)) || '';
-const envKey = (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)) || (typeof process !== 'undefined' && process.env && (process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY)) || '';
+const envUrl =
+  (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_SUPABASE_URL || import.meta.env.MY_SUPABASE_URL)) ||
+  (typeof process !== 'undefined' && process.env && (process.env.VITE_SUPABASE_URL || process.env.MY_SUPABASE_URL)) || '';
+const envKey =
+  (typeof import.meta !== 'undefined' && import.meta.env && (import.meta.env.VITE_SUPABASE_ANON_KEY || import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY)) ||
+  (typeof process !== 'undefined' && process.env && (process.env.VITE_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY)) || '';
+
 const SUPABASE_URL = envUrl || 'https://rihcrmjdryqjyuqxdapk.supabase.co';
 const SUPABASE_ANON_KEY = envKey || 'sb_publishable_ZD9Lf2vJhoTUKXs1jl971A_viY2Ql9A';
-const supabase = (() => { try { return SUPABASE_URL && SUPABASE_ANON_KEY ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null; } catch { return null; } })();
+const supabase = (() => {
+  try {
+    return SUPABASE_URL && SUPABASE_ANON_KEY ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+  } catch {
+    return null;
+  }
+})();
 
-const SCHEDULES_CLOUD_ID = '__krya_schedules__', CONFIG_CLOUD_ID = '__krya_config__', AUDIT_LOGS_CLOUD_ID = '__krya_audit_logs__', FINANCES_STOCK_CLOUD_ID = '__krya_finances_stock__', PREREGS_TABLE = 'Krya_preregs';
-const MEDICAL_REPORT_GRACE_DAYS = 30, REFERRAL_DISCOUNT_PERCENT = 5, TOTEM_ANTI_REBOTE_MS = 5 * 60 * 1000;
-const FACE_ANGLES = [{ id: 'front', label: '1. Frente (olhar direto)' }, { id: 'left', label: '2. Leve esquerda' }, { id: 'right', label: '3. Leve direita' }, { id: 'neutral', label: '4. Neutro / sem óculos' }];
-const DEFAULT_ADMIN_PERMISSIONS = { deleteStudents: false, graduateStudents: false, deletePreRegs: true, editFees: true, manageFinance: true, editStudents: true, manageSchedules: false, confirmCheckins: true };
-const ADMIN_PERMISSION_OPTIONS = [
-  { key: 'deleteStudents', label: 'Permitir excluir alunos' }, { key: 'graduateStudents', label: 'Permitir graduar alunos (faixa/graus)' },
-  { key: 'deletePreRegs', label: 'Permitir excluir pré-cadastros' }, { key: 'editFees', label: 'Permitir alterar valor de mensalidades' },
-  { key: 'manageFinance', label: 'Permitir dar baixa / aprovar pagamentos' }, { key: 'editStudents', label: 'Permitir editar fichas de alunos' },
-  { key: 'manageSchedules', label: 'Permitir gerenciar grade de horários' }, { key: 'confirmCheckins', label: 'Permitir confirmar presenças' },
+const SCHEDULES_CLOUD_ID = '__krya_schedules__';
+const CONFIG_CLOUD_ID = '__krya_config__';
+const AUDIT_LOGS_CLOUD_ID = '__krya_audit_logs__';
+const FINANCES_STOCK_CLOUD_ID = '__krya_finances_stock__';
+const PREREGS_TABLE = 'Krya_preregs';
+const MEDICAL_REPORT_GRACE_DAYS = 30;
+const REFERRAL_DISCOUNT_PERCENT = 5;
+const TOTEM_ANTI_REBOTE_MS = 5 * 60 * 1000;
+
+const FACE_ANGLES = [
+  { id: 'front', label: '1. Frente (olhar direto)' },
+  { id: 'left', label: '2. Leve esquerda' },
+  { id: 'right', label: '3. Leve direita' },
+  { id: 'neutral', label: '4. Neutro / sem óculos' },
 ];
+
+const DEFAULT_ADMIN_PERMISSIONS = {
+  deleteStudents: false, graduateStudents: false, deletePreRegs: true,
+  editFees: true, manageFinance: true, editStudents: true, manageSchedules: false, confirmCheckins: true
+};
+
+const ADMIN_PERMISSION_OPTIONS = [
+  { key: 'deleteStudents', label: 'Permitir excluir alunos' },
+  { key: 'graduateStudents', label: 'Permitir graduar alunos (faixa/graus)' },
+  { key: 'deletePreRegs', label: 'Permitir excluir pré-cadastros' },
+  { key: 'editFees', label: 'Permitir alterar valor de mensalidades' },
+  { key: 'manageFinance', label: 'Permitir dar baixa / aprovar pagamentos' },
+  { key: 'editStudents', label: 'Permitir editar fichas de alunos' },
+  { key: 'manageSchedules', label: 'Permitir gerenciar grade de horários' },
+  { key: 'confirmCheckins', label: 'Permitir confirmar presenças' },
+];
+
 const INITIAL_STOCK_ITEMS = [
-  { id: 'item_refri', name: 'Refrigerante (Lata)', stockQty: 24, soldQty: 0, costPrice: 3, sellPrice: 6 }, { id: 'item_gatorade', name: 'Gatorade', stockQty: 20, soldQty: 0, costPrice: 5, sellPrice: 9 },
-  { id: 'item_agua', name: 'Água', stockQty: 30, soldQty: 0, costPrice: 2, sellPrice: 4 }, { id: 'item_quimono', name: 'Quimono Krya BJJ', stockQty: 10, soldQty: 0, costPrice: 220, sellPrice: 360 },
+  { id: 'item_refri', name: 'Refrigerante (Lata)', stockQty: 24, soldQty: 0, costPrice: 3, sellPrice: 6 },
+  { id: 'item_gatorade', name: 'Gatorade', stockQty: 20, soldQty: 0, costPrice: 5, sellPrice: 9 },
+  { id: 'item_agua', name: 'Água', stockQty: 30, soldQty: 0, costPrice: 2, sellPrice: 4 },
+  { id: 'item_quimono', name: 'Quimono Krya BJJ', stockQty: 10, soldQty: 0, costPrice: 220, sellPrice: 360 },
   { id: 'item_faixa', name: 'Faixa Krya BJJ', stockQty: 15, soldQty: 0, costPrice: 35, sellPrice: 70 },
 ];
 const INITIAL_MASTER_FINANCE = { waterBill: 0, electricityBill: 0, otherExpenses: 0, stockItems: INITIAL_STOCK_ITEMS };
+
 const INITIAL_SCHEDULES = [
-  { id: 'h_0715_adul', time: '07:15', title: 'Adulto', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' }, { id: 'h_1030_open_sab', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Sábado' },
-  { id: 'h_1030_open_dom', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Domingo' }, { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Ter' },
-  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-16)', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' }, { id: 'h_1930_inic', time: '19:30', title: 'Adultos Iniciantes', tatame: 'Tatame 1', days: 'Ter e Qui' },
-  { id: 'h_1930_adul', time: '19:30', title: 'Adultos Intermediário e avançado', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' }, { id: 'h_2030_spar', time: '20:30', title: 'Adultos / Sparring', tatame: 'Tatame 1', days: 'Seg a Sex' },
+  { id: 'h_0715_adul', time: '07:15', title: 'Adulto', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
+  { id: 'h_1030_open_sab', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Sábado' },
+  { id: 'h_1030_open_dom', time: '10:30', title: 'Open Mat', tatame: 'Tatame 1', days: 'Domingo' },
+  { id: 'h_1830_baby', time: '18:30', title: 'Baby Kids (4-6)', tatame: 'Tatame 2', days: 'Seg / Ter' },
+  { id: 'h_1830_kids', time: '18:30', title: 'Kids / Juvenil (7-16)', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
+  { id: 'h_1930_inic', time: '19:30', title: 'Adultos Iniciantes', tatame: 'Tatame 1', days: 'Ter e Qui' },
+  { id: 'h_1930_adul', time: '19:30', title: 'Adultos Intermediário e avançado', tatame: 'Tatame 1', days: 'Seg / Qua / Sex' },
+  { id: 'h_2030_spar', time: '20:30', title: 'Adultos / Sparring', tatame: 'Tatame 1', days: 'Seg a Sex' },
 ];
+
 const INITIAL_PROFESSORS = [
   { id: 'prof-luciano', name: 'Prof. Luciano Richert', role: 'prof', login: 'LUCIANO01', password: '123456', birthDate: '1991-06-07', beltId: 'preta', degrees: 2, classes: 'Adultos, Kids & Baby Kids', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '', facePhotos: [], faceDescriptors: [] },
   { id: 'prof-cris', name: 'Prof. Cris', role: 'prof', login: 'CRIS02', password: '123456', birthDate: '', beltId: 'marrom', degrees: 2, classes: 'Adultos & Kids Juvenil', ratePerClass: 36, taughtHistory: [], pendingTeacherCheckin: null, pendingTeacherCheckins: [], photo: '', facePhotos: [], faceDescriptors: [] },
   { id: 'admin-krya', name: 'Admin Krya', role: 'admin', login: 'ADMIN01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Administração & Recepção', adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' },
   { id: 'recep-krya', name: 'Admin Recepção', role: 'reception_admin', login: 'RECEPCAO01', password: '123456', birthDate: '', beltId: 'preta', degrees: 0, classes: 'Recepção • Acesso Operacional Total', photo: '' }
 ];
-const INITIAL_CONFIG = { masterPass: 'krya', adminPass: 'admin', profPass: 'prof', totemLogin: 'totem', totemPass: 'totem123', kidsFee: 185, adultFee: 200, teacherClassRate: 36, dueToleranceDays: 0, pixKey: '5a8175ab-ae1e-4866-918e-6842e331bbc0', pixBeneficiary: 'CRISTIANE M G NASCIMENT', pixFullName: 'Cristiane Maizonetti Guimarães Nascimento', pixCity: 'PORTO ALEGRE', whatsappNumber: '51995667443' };
-const FAMILY_PLANS = [{ id: '2k', name: '2 Kids / Irmãos (2 pessoas • desc. R$ 30)', fee: 340 }, { id: '1a_1k', name: '1 Adulto + 1 Kids (2 pessoas)', fee: 350 }, { id: '2a', name: '2 Adultos (2 pessoas)', fee: 360 }, { id: '3k', name: '3 Kids / Irmãos (3 pessoas)', fee: 490 }, { id: '3p', name: '1 Adulto + 2 Kids (3 pessoas)', fee: 500 }, { id: '2a_1k', name: '2 Adultos + 1 Kid (3 pessoas)', fee: 515 }, { id: '3a', name: '3 Adultos (3 pessoas)', fee: 530 }, { id: '2a_2k', name: '2 Adultos + 2 Kids (4 pessoas)', fee: 650 }];
+
+const INITIAL_CONFIG = {
+  masterPass: 'krya', adminPass: 'admin', profPass: 'prof', totemLogin: 'totem', totemPass: 'totem123',
+  kidsFee: 185, adultFee: 200, teacherClassRate: 36, dueToleranceDays: 0,
+  pixKey: '5a8175ab-ae1e-4866-918e-6842e331bbc0', pixBeneficiary: 'CRISTIANE M G NASCIMENT',
+  pixFullName: 'Cristiane Maizonetti Guimarães Nascimento', pixCity: 'PORTO ALEGRE', whatsappNumber: '51995667443'
+};
+
+const FAMILY_PLANS = [
+  { id: '2k', name: '2 Kids / Irmãos (2 pessoas • desc. R$ 30)', fee: 340 },
+  { id: '1a_1k', name: '1 Adulto + 1 Kids (2 pessoas)', fee: 350 },
+  { id: '2a', name: '2 Adultos (2 pessoas)', fee: 360 },
+  { id: '3k', name: '3 Kids / Irmãos (3 pessoas)', fee: 490 },
+  { id: '3p', name: '1 Adulto + 2 Kids (3 pessoas)', fee: 500 },
+  { id: '2a_1k', name: '2 Adultos + 1 Kid (3 pessoas)', fee: 515 },
+  { id: '3a', name: '3 Adultos (3 pessoas)', fee: 530 },
+  { id: '2a_2k', name: '2 Adultos + 2 Kids (4 pessoas)', fee: 650 },
+];
+
 const ADULT_BELTS = [
-  { id: 'branca', name: 'Branca', bgClass: 'bg-slate-100', borderClass: 'border-slate-300', hex: '#f1f5f9', classesPerDegree: 30, maxDegrees: 4 }, { id: 'azul', name: 'Azul', bgClass: 'bg-blue-600', borderClass: 'border-blue-400', hex: '#2563eb', classesPerDegree: 65, maxDegrees: 4 },
-  { id: 'roxa', name: 'Roxa', bgClass: 'bg-purple-600', borderClass: 'border-purple-400', hex: '#9333ea', classesPerDegree: 75, maxDegrees: 4 }, { id: 'marrom', name: 'Marrom', bgClass: 'bg-amber-900', borderClass: 'border-amber-700', hex: '#78350f', classesPerDegree: 85, maxDegrees: 4 },
+  { id: 'branca', name: 'Branca', bgClass: 'bg-slate-100', borderClass: 'border-slate-300', hex: '#f1f5f9', classesPerDegree: 30, maxDegrees: 4 },
+  { id: 'azul', name: 'Azul', bgClass: 'bg-blue-600', borderClass: 'border-blue-400', hex: '#2563eb', classesPerDegree: 65, maxDegrees: 4 },
+  { id: 'roxa', name: 'Roxa', bgClass: 'bg-purple-600', borderClass: 'border-purple-400', hex: '#9333ea', classesPerDegree: 75, maxDegrees: 4 },
+  { id: 'marrom', name: 'Marrom', bgClass: 'bg-amber-900', borderClass: 'border-amber-700', hex: '#78350f', classesPerDegree: 85, maxDegrees: 4 },
   { id: 'preta', name: 'Preta', bgClass: 'bg-zinc-950', borderClass: 'border-slate-100', hex: '#09090b', classesPerDegree: 0, maxDegrees: 6 },
 ];
+
 const KIDS_BELTS = [
-  { id: 'branca', name: 'Branca', mainHex: '#f1f5f9', stripeHex: null }, { id: 'cinza_branca', name: 'Cinza / Branca', mainHex: '#64748b', stripeHex: '#ffffff' }, { id: 'cinza', name: 'Cinza', mainHex: '#64748b', stripeHex: null },
-  { id: 'cinza_preta', name: 'Cinza / Preta', mainHex: '#64748b', stripeHex: '#09090b' }, { id: 'amarela_branca', name: 'Amarela / Branca', mainHex: '#facc15', stripeHex: '#ffffff' }, { id: 'amarela', name: 'Amarela', mainHex: '#facc15', stripeHex: null },
-  { id: 'amarela_preta', name: 'Amarela / Preta', mainHex: '#facc15', stripeHex: '#09090b' }, { id: 'laranja_branca', name: 'Laranja / Branca', mainHex: '#f97316', stripeHex: '#ffffff' }, { id: 'laranja', name: 'Laranja', mainHex: '#f97316', stripeHex: null },
-  { id: 'laranja_preta', name: 'Laranja / Preta', mainHex: '#f97316', stripeHex: '#09090b' }, { id: 'verde_branca', name: 'Verde / Branca', mainHex: '#059669', stripeHex: '#ffffff' }, { id: 'verde', name: 'Verde', mainHex: '#059669', stripeHex: null },
+  { id: 'branca', name: 'Branca', mainHex: '#f1f5f9', stripeHex: null },
+  { id: 'cinza_branca', name: 'Cinza / Branca', mainHex: '#64748b', stripeHex: '#ffffff' },
+  { id: 'cinza', name: 'Cinza', mainHex: '#64748b', stripeHex: null },
+  { id: 'cinza_preta', name: 'Cinza / Preta', mainHex: '#64748b', stripeHex: '#09090b' },
+  { id: 'amarela_branca', name: 'Amarela / Branca', mainHex: '#facc15', stripeHex: '#ffffff' },
+  { id: 'amarela', name: 'Amarela', mainHex: '#facc15', stripeHex: null },
+  { id: 'amarela_preta', name: 'Amarela / Preta', mainHex: '#facc15', stripeHex: '#09090b' },
+  { id: 'laranja_branca', name: 'Laranja / Branca', mainHex: '#f97316', stripeHex: '#ffffff' },
+  { id: 'laranja', name: 'Laranja', mainHex: '#f97316', stripeHex: null },
+  { id: 'laranja_preta', name: 'Laranja / Preta', mainHex: '#f97316', stripeHex: '#09090b' },
+  { id: 'verde_branca', name: 'Verde / Branca', mainHex: '#059669', stripeHex: '#ffffff' },
+  { id: 'verde', name: 'Verde', mainHex: '#059669', stripeHex: null },
   { id: 'verde_preta', name: 'Verde / Preta', mainHex: '#059669', stripeHex: '#09090b' },
 ];
 
@@ -60,12 +129,27 @@ async function loadFaceApiRuntime() {
   if (typeof window !== 'undefined' && window.faceapi?.nets) return window.faceapi;
   if (faceApiPromiseCache) return faceApiPromiseCache;
   faceApiPromiseCache = (async () => {
-    try { const mod = await import(/* @vite-ignore */ 'face-api.js'); const api = mod?.nets ? mod : mod?.default; if (api?.nets) return api; } catch {}
+    try {
+      const mod = await import(/* @vite-ignore */ 'face-api.js');
+      const api = mod?.nets ? mod : mod?.default;
+      if (api?.nets) return api;
+    } catch {}
     if (typeof document !== 'undefined') {
       await new Promise((res, rej) => {
         const ex = document.querySelector('script[data-krya-faceapi="1"]');
-        if (ex) { if (window.faceapi?.nets) return res(); ex.addEventListener('load', res, { once: true }); ex.addEventListener('error', () => rej(new Error('cdn')), { once: true }); return; }
-        const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js'; s.async = true; s.dataset.kryaFaceapi = '1'; s.onload = res; s.onerror = () => rej(new Error('cdn')); document.head.appendChild(s);
+        if (ex) {
+          if (window.faceapi?.nets) { res(); return; }
+          ex.addEventListener('load', res, { once: true });
+          ex.addEventListener('error', () => rej(new Error('cdn')), { once: true });
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/dist/face-api.min.js';
+        s.async = true;
+        s.dataset.kryaFaceapi = '1';
+        s.onload = res;
+        s.onerror = () => rej(new Error('cdn'));
+        document.head.appendChild(s);
       });
       if (window.faceapi?.nets) return window.faceapi;
     }
@@ -79,11 +163,30 @@ function pickBestFemalePtBrVoice() {
   const voices = (window.speechSynthesis.getVoices() || []).filter(v => String(v.lang || '').toLowerCase().startsWith('pt'));
   if (!voices.length) return null;
   const hints = ['female', 'mulher', 'luciana', 'francisca', 'camila', 'vitoria', 'vitória', 'helena', 'mariana', 'google português do brasil'];
-  return voices.map(v => { const h = `${v.name} ${v.voiceURI}`.toLowerCase(); return { v, score: (String(v.lang).toLowerCase().includes('pt-br') ? 10 : 0) + (hints.some(k => h.includes(k)) ? 25 : 0) + (/natural|neural|online/.test(h) ? 8 : 0) - (/daniel|felipe|male/.test(h) ? 15 : 0) }; }).sort((a, b) => b.score - a.score)[0]?.v || voices[0];
+  return voices
+    .map(v => {
+      const h = `${v.name} ${v.voiceURI}`.toLowerCase();
+      return {
+        v,
+        score: (String(v.lang).toLowerCase().includes('pt-br') ? 10 : 0)
+          + (hints.some(k => h.includes(k)) ? 25 : 0)
+          + (/natural|neural|online/.test(h) ? 8 : 0)
+          - (/daniel|felipe|male/.test(h) ? 15 : 0)
+      };
+    })
+    .sort((a, b) => b.score - a.score)[0]?.v || voices[0];
 }
+
 function speakTotemMessage(text, enabled = true) {
   if (!enabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try { window.speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'pt-BR'; u.rate = 1.02; u.pitch = 1.08; const v = pickBestFemalePtBrVoice(); if (v) u.voice = v; window.speechSynthesis.speak(u); } catch {}
+  try {
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pt-BR'; u.rate = 1.02; u.pitch = 1.08;
+    const v = pickBestFemalePtBrVoice();
+    if (v) u.voice = v;
+    window.speechSynthesis.speak(u);
+  } catch {}
 }
 
 const uid = (p = 'id') => (typeof crypto !== 'undefined' && crypto.randomUUID) ? `${p}_${crypto.randomUUID().slice(0, 8)}` : `${p}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -98,12 +201,13 @@ const validCpf = (c = '') => { const d = String(c).replace(/\D/g, ''); return d.
 const validRg = (r = '') => String(r).replace(/[^a-zA-Z0-9]/g, '').length >= 5;
 const validPass = (p = '') => String(p).trim().length >= 4;
 const isUsed = (v) => v === true || v === 'true' || v === 1 || v === '1';
-const famPlanById = (id) => FAMILY_PLANS.find(p => p.id === id) || null;
 const normPerms = (m) => ({ ...DEFAULT_ADMIN_PERMISSIONS, ...(m?.adminPermissions && typeof m.adminPermissions === 'object' ? m.adminPermissions : {}), editStudents: true });
 const normCfg = (p) => (!p || typeof p !== 'object') ? { ...INITIAL_CONFIG } : { ...INITIAL_CONFIG, ...p, dueToleranceDays: p.dueToleranceDays !== undefined ? Math.max(0, Number(p.dueToleranceDays) || 0) : 0 };
 const normFin = (raw) => {
   if (!raw || typeof raw !== 'object') return { ...INITIAL_MASTER_FINANCE, stockItems: INITIAL_STOCK_ITEMS.map(x => ({ ...x })) };
-  const items = Array.isArray(raw.stockItems) && raw.stockItems.length ? raw.stockItems.map((it, i) => ({ id: it.id || `item_${i}`, name: String(it.name || 'Item'), stockQty: Math.max(0, +it.stockQty || 0), soldQty: Math.max(0, +it.soldQty || 0), costPrice: Math.max(0, +it.costPrice || 0), sellPrice: Math.max(0, +it.sellPrice || 0) })) : INITIAL_STOCK_ITEMS.map(x => ({ ...x }));
+  const items = Array.isArray(raw.stockItems) && raw.stockItems.length
+    ? raw.stockItems.map((it, i) => ({ id: it.id || `item_${i}`, name: String(it.name || 'Item'), stockQty: Math.max(0, +it.stockQty || 0), soldQty: Math.max(0, +it.soldQty || 0), costPrice: Math.max(0, +it.costPrice || 0), sellPrice: Math.max(0, +it.sellPrice || 0) }))
+    : INITIAL_STOCK_ITEMS.map(x => ({ ...x }));
   return { waterBill: Math.max(0, +raw.waterBill || 0), electricityBill: Math.max(0, +raw.electricityBill || 0), otherExpenses: Math.max(0, +raw.otherExpenses || 0), stockItems: items };
 };
 const matchQ = (p, q) => !q || [p?.name, p?.code, p?.phone, p?.beltId].some(v => normStr(v).includes(q));
@@ -111,7 +215,6 @@ const roleLabel = (r) => ({ promoted_student: 'Aluno/Admin', reception_admin: 'A
 const isAdultBelt = (id) => ['azul', 'roxa', 'marrom', 'preta'].includes(id);
 const isKidsCat = (c) => c === 'Kids / Juvenil (7-15)' || c === 'Kids / Juvenil (7-16)';
 const adultClasses = (id) => ADULT_BELTS.find(x => x.id === id)?.classesPerDegree ?? 30;
-const maxDegBelt = (c, id) => (c === 'Adultos (16+)' || isAdultBelt(id)) ? (ADULT_BELTS.find(x => x.id === id)?.maxDegrees || 4) : 8;
 const kidsClasses = (age, id) => age <= 6 ? 12 : age <= 12 ? (id.startsWith('branca') || id.startsWith('cinza') ? 15 : id.startsWith('amarela') || id.startsWith('laranja') ? 20 : 22) : (id.startsWith('branca') || id.startsWith('cinza') ? 20 : id.startsWith('amarela') || id.startsWith('laranja') ? 22 : 25);
 const refDisc5 = (fee) => Math.round((Math.max(0, +fee || 0) * REFERRAL_DISCOUNT_PERCENT) / 100);
 const attOrigin = (att) => (att?.origin === 'totem' || String(att?.confirmedBy || '').toLowerCase().includes('totem')) ? 'Totem Facial' : 'Manual';
@@ -122,22 +225,28 @@ function calcFamily({ adults = 0, kids = 0, adultFee = 200, kidsFee = 185, planI
   const table = { '0_2': ['2k', 340], '1_1': ['1a_1k', 350], '2_0': ['2a', 360], '0_3': ['3k', 490], '1_2': ['3p', 500], '2_1': ['2a_1k', 515], '3_0': ['3a', 530], '2_2': ['2a_2k', 650] };
   let matchedPlanId = planId || '', finalFee = null;
   if (+adultFee === 200 && +kidsFee === 185 && table[`${a}_${k}`]) [matchedPlanId, finalFee] = table[`${a}_${k}`];
-  if (finalFee === null) { const pct = totalPeople === 2 ? 0.1 : totalPeople === 3 ? 0.12 : 0.15; finalFee = Math.min(Math.max(5, standaloneTotal - 5), Math.max(5, Math.round((standaloneTotal * (1 - pct)) / 5) * 5)); }
+  if (finalFee === null) {
+    const pct = totalPeople === 2 ? 0.1 : totalPeople === 3 ? 0.12 : 0.15;
+    finalFee = Math.min(Math.max(5, standaloneTotal - 5), Math.max(5, Math.round((standaloneTotal * (1 - pct)) / 5) * 5));
+  }
   const parts = [a && `${a} ${a === 1 ? 'Adulto' : 'Adultos'}`, k && `${k} ${k === 1 ? 'Kid' : 'Kids'}`].filter(Boolean);
   return { adults: a, kids: k, totalPeople, planId: matchedPlanId || `custom_${a}a_${k}k`, standaloneTotal, finalFee, discountAmount: Math.max(0, standaloneTotal - finalFee), isValidFamily: true, label: `Plano Familiar (${parts.join(' + ')} • ${totalPeople} pessoas)` };
 }
+
 function countsFromPlan(planId = '', fb = 'Adultos (16+)') {
   const map = { '2k': [0, 2], '1a_1k': [1, 1], '2a': [2, 0], '3k': [0, 3], '3p': [1, 2], '2a_1k': [2, 1], '3a': [3, 0], '2a_2k': [2, 2] };
   if (map[planId]) return { adults: map[planId][0], kids: map[planId][1] };
   const m = String(planId).match(/^custom_(\d+)a_(\d+)k$/);
   return m ? { adults: +m[1] || 0, kids: +m[2] || 0 } : (fb === 'Adultos (16+)' ? { adults: 1, kids: 1 } : { adults: 0, kids: 2 });
 }
+
 const stQueue = (st) => Array.isArray(st?.pendingCheckins) && st.pendingCheckins.length ? st.pendingCheckins : (st?.pendingCheckin?.scheduleId ? [{ id: st.pendingCheckin.id || uid('chk'), scheduleId: st.pendingCheckin.scheduleId, label: st.pendingCheckin.label || 'Aula', date: st.pendingCheckin.date || todayPt() }] : []);
 const hasStAtt = (st, d) => Boolean(d) && ((st?.attendanceHistory || []).some(a => a.date === d) || stQueue(st).some(p => p.date === d));
 const profQueue = (p) => Array.isArray(p?.pendingTeacherCheckins) && p.pendingTeacherCheckins.length ? p.pendingTeacherCheckins : (p?.pendingTeacherCheckin?.scheduleId ? [{ id: p.pendingTeacherCheckin.id || uid('pchk'), scheduleId: p.pendingTeacherCheckin.scheduleId, label: p.pendingTeacherCheckin.label || 'Aula', date: p.pendingTeacherCheckin.date || todayPt(), status: p.pendingTeacherCheckin.status || 'pendente', source: p.pendingTeacherCheckin.source || 'App' }] : []);
 const hasProfAtt = (p, sid, d) => Boolean(sid && d) && ((p?.taughtHistory || []).some(a => a.date === d && a.scheduleId === sid) || profQueue(p).some(x => x.date === d && x.scheduleId === sid));
 const minOf = (t = '00:00') => { const m = String(t).trim().match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : 1440; };
 const sortSched = (list = []) => [...list].sort((a, b) => (minOf(a?.time) - minOf(b?.time)) || String(a?.title || '').localeCompare(String(b?.title || ''), 'pt-BR'));
+
 function targetWds(sc, base = new Date()) {
   const t = normStr(sc?.title), d = normStr(sc?.days);
   if (t.includes('open mat')) { const w = [d.includes('sex') && 5, d.includes('sab') && 6, d.includes('dom') && 0].filter(x => x !== false); return w.length ? w : [5, 6, 0]; }
@@ -145,11 +254,13 @@ function targetWds(sc, base = new Date()) {
   const w = [['dom', 0], ['seg', 1], ['ter', 2], ['qua', 3], ['qui', 4], ['sex', 5], ['sab', 6]].filter(([k]) => d.includes(k)).map(([, v]) => v);
   return w.length ? w : [base.getDay()];
 }
+
 function schedDate(sc, base = new Date()) {
   const wds = targetWds(sc, base), start = new Date(base.getFullYear(), base.getMonth(), base.getDate());
   for (let o = 0; o <= 7; o++) { const c = new Date(start.getFullYear(), start.getMonth(), start.getDate() + o); if (wds.includes(c.getDay())) return c.toLocaleDateString('pt-BR'); }
   return start.toLocaleDateString('pt-BR');
 }
+
 const matchSchedNow = (list = [], now = new Date()) => { const m = now.getHours() * 60 + now.getMinutes(), wd = now.getDay(); return list.filter(sc => targetWds(sc, now).includes(wd)).map(sc => ({ sc, diff: m - minOf(sc.time) })).filter(({ diff }) => diff >= -10 && diff <= 15).sort((a, b) => Math.abs(a.diff) - Math.abs(b.diff))[0]?.sc || null; };
 
 function calcAge(s) {
@@ -158,6 +269,7 @@ function calcAge(s) {
   let age = t.getFullYear() - b.getFullYear(); if (t.getMonth() < b.getMonth() || (t.getMonth() === b.getMonth() && t.getDate() < b.getDate())) age--;
   return age >= 4 ? age : null;
 }
+
 const gradYearAge = (s, fb = 18) => s ? (new Date().getFullYear() - new Date(s + 'T12:00:00').getFullYear() || fb) : fb;
 const catFromAge = (age, b) => gradYearAge(b, age ?? 18) >= 16 ? 'Adultos (16+)' : ((age ?? 18) <= 6 ? 'Baby Kids (4-6)' : 'Kids / Juvenil (7-15)');
 const beltsFor = (cat, b, age) => cat === 'Adultos (16+)' ? ADULT_BELTS : (gradYearAge(b, age ?? 12) >= 15 ? [...KIDS_BELTS, { ...ADULT_BELTS[1], name: 'Azul (Juvenil / Adulto)' }] : KIDS_BELTS);
@@ -165,25 +277,45 @@ const rankVal = (p) => { const id = p?.beltId || 'branca', adult = p?.category =
 const cmpGrad = (a, b) => (rankVal(b) - rankVal(a)) || String(a?.name || '').localeCompare(String(b?.name || ''), 'pt-BR');
 const addAtt = (st, label, confirmedBy = 'Tatame/Admin', dateStr = '', scheduleId = '') => [{ id: uid('att'), date: dateStr || todayPt(), label: label || 'Aula Confirmada', confirmedBy, scheduleId, origin: String(confirmedBy).toLowerCase().includes('totem') ? 'totem' : 'manual' }, ...(st.attendanceHistory || [])].slice(0, 60);
 const compressImg = (file, max = 300, q = 0.75) => new Promise((res) => { const r = new FileReader(); r.onload = (e) => { const img = new Image(); img.onload = () => { const c = document.createElement('canvas'); let w = img.width, h = img.height; if (w > h && w > max) { h *= max / w; w = max; } else if (h >= w && h > max) { w *= max / h; h = max; } c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0, w, h); res(c.toDataURL('image/jpeg', q)); }; img.src = e.target.result; }; r.readAsDataURL(file); });
+
 function profStats(prof, rate = 36, now = new Date()) {
   const cur = compKey(now), prev = compKey(new Date(now.getFullYear(), now.getMonth() - 1, 1)), hist = prof?.taughtHistory || [], u = Math.max(0, +(prof?.ratePerClass ?? rate ?? 36) || 0), n = hist.filter(i => i.competence === cur).length;
   return { currentComp: cur, previousComp: prev, currentClasses: n, previousClasses: hist.filter(i => i.competence === prev).length, unitRate: u, currentEarned: n * u, history: hist };
 }
+
 function acceptedMs(st) {
   if (st?.termsAcceptedIso) { const ms = new Date(st.termsAcceptedIso).getTime(); if (!Number.isNaN(ms)) return ms; }
   const m = String(st?.termsAcceptedAt || '').match(/^(\d{2})\/(\d{2})\/(\d{4})(?:,\s*(\d{2}):(\d{2})(?::(\d{2}))?)?/);
   return m ? new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime() : Date.now();
 }
+
 function reportState(st, nowMs = Date.now()) {
   if (!st?.hasSpecialCondition) return { requiresReport: false, hasReport: true, isExpired: false, daysRemaining: null };
   const dl = st.medicalReportDeadlineMs ? +st.medicalReportDeadlineMs : acceptedMs(st) + MEDICAL_REPORT_GRACE_DAYS * 86400000, has = Boolean(st.medicalReportPhoto);
   return { requiresReport: true, hasReport: has, isExpired: !has && nowMs > dl, daysRemaining: Math.max(0, Math.ceil((dl - nowMs) / 86400000)) };
 }
+
 function mergeSt(ex, st) {
   const dl = st.hasSpecialCondition ? (st.medicalReportDeadlineMs || ex?.medicalReportDeadlineMs || (acceptedMs(st) + MEDICAL_REPORT_GRACE_DAYS * 86400000)) : null;
   const q = st.pendingCheckins !== undefined ? (Array.isArray(st.pendingCheckins) ? st.pendingCheckins : []) : (st.pendingCheckin !== undefined ? stQueue(st) : stQueue(ex));
-  return { ...(ex || {}), ...st, isPromotedAdmin: st.isPromotedAdmin !== undefined ? Boolean(st.isPromotedAdmin) : Boolean(ex?.isPromotedAdmin), adminPermissions: st.adminPermissions !== undefined ? normPerms(st) : normPerms(ex), photo: st.photo !== undefined ? st.photo : (ex?.photo || ''), facePhotos: st.facePhotos !== undefined ? (st.facePhotos || []) : (ex?.facePhotos || []), faceDescriptors: st.faceDescriptors !== undefined ? (st.faceDescriptors || []) : (ex?.faceDescriptors || []), medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (ex?.medicalReportPhoto || ''), medicalReportDeadlineMs: dl, pendingCheckins: q, pendingCheckin: q[0] || null, attendanceHistory: Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (ex?.attendanceHistory?.length || 0) ? st.attendanceHistory : (ex?.attendanceHistory || []), referralsSent: st.referralsSent || ex?.referralsSent || [], referralDiscountPending: st.referralDiscountPending !== undefined ? Boolean(st.referralDiscountPending) : Boolean(ex?.referralDiscountPending), referralDiscountUsed: st.referralDiscountUsed !== undefined ? Boolean(st.referralDiscountUsed) : Boolean(ex?.referralDiscountUsed), lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (ex?.lastUnblockedCycleKey || '') };
+  return {
+    ...(ex || {}), ...st,
+    isPromotedAdmin: st.isPromotedAdmin !== undefined ? Boolean(st.isPromotedAdmin) : Boolean(ex?.isPromotedAdmin),
+    adminPermissions: st.adminPermissions !== undefined ? normPerms(st) : normPerms(ex),
+    photo: st.photo !== undefined ? st.photo : (ex?.photo || ''),
+    facePhotos: st.facePhotos !== undefined ? (st.facePhotos || []) : (ex?.facePhotos || []),
+    faceDescriptors: st.faceDescriptors !== undefined ? (st.faceDescriptors || []) : (ex?.faceDescriptors || []),
+    medicalReportPhoto: st.medicalReportPhoto !== undefined ? st.medicalReportPhoto : (ex?.medicalReportPhoto || ''),
+    medicalReportDeadlineMs: dl,
+    pendingCheckins: q, pendingCheckin: q[0] || null,
+    attendanceHistory: Array.isArray(st.attendanceHistory) && st.attendanceHistory.length >= (ex?.attendanceHistory?.length || 0) ? st.attendanceHistory : (ex?.attendanceHistory || []),
+    referralsSent: st.referralsSent || ex?.referralsSent || [],
+    referralDiscountPending: st.referralDiscountPending !== undefined ? Boolean(st.referralDiscountPending) : Boolean(ex?.referralDiscountPending),
+    referralDiscountUsed: st.referralDiscountUsed !== undefined ? Boolean(st.referralDiscountUsed) : Boolean(ex?.referralDiscountUsed),
+    lastUnblockedCycleKey: st.lastUnblockedCycleKey !== undefined ? st.lastUnblockedCycleKey : (ex?.lastUnblockedCycleKey || '')
+  };
 }
+
 function propFee(fee, dueDay, from = new Date()) {
   const b = +fee || 0; if (b <= 0) return 0;
   const td = Math.min(28, Math.max(1, +dueDay || 5)), s = new Date(from.getFullYear(), from.getMonth(), from.getDate());
@@ -191,6 +323,7 @@ function propFee(fee, dueDay, from = new Date()) {
   if (nd <= s) { m = (m + 1) % 12; if (!m) y++; nd = new Date(y, m, Math.min(td, new Date(y, m + 1, 0).getDate())); }
   return Math.max(1, Math.round((b * Math.max(1, Math.round((nd - s) / 86400000))) / 30));
 }
+
 function finState(st, all, tol = 0) {
   const dep = st.familyRole === 'dependente' && Boolean(st.familyTitularId), ref = (dep ? all.find(s => s.id === st.familyTitularId) : st) || st;
   const now = new Date(), cur = compKey(now), dueDay = +ref.dueDay || 5, ck = cycleKey(dueDay, now), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -201,17 +334,28 @@ function finState(st, all, tol = 0) {
   const rep = reportState(st, now.getTime()), cred = dep ? 0 : Math.max(0, +ref.creditBalance || 0), raw = dep ? 0 : propFee(ref.fee, dueDay, now), disc = dep ? 0 : Math.min(raw, cred);
   return { isDependent: dep, titular: ref, paymentStatus: status, dueDay, currentCycleKey: ck, fee: dep ? 0 : ref.fee, creditBalance: cred, discountApplied: disc, chargeAmount: dep ? 0 : Math.max(0, raw - disc), lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '', isBlocked: st.status === 'Inativo' || ref.status === 'Inativo' || overdue || rep.isExpired, isOverdue: overdue, medicalReportExpired: rep.isExpired, medicalReportDaysRemaining: rep.daysRemaining, hasMedicalReport: rep.hasReport, hasOneTimeReferralDiscount: Boolean(ref.referralDiscountPending && !ref.referralDiscountUsed && cred > 0) };
 }
+
 const dedupePre = (list) => Array.from((list || []).reduce((m, it) => { if (!it?.token) return m; const n = { ...it, used: isUsed(it.used) }, p = m.get(n.token); if (!p || (n.used && !p.used)) m.set(n.token, n); return m; }, new Map()).values());
 const preLink = (pr) => { if (typeof window === 'undefined') return ''; const q = new URLSearchParams({ token: pr.token }); [['n', pr.name], ['p', pr.phone], ['e', pr.email], ['ref', pr.referredByCode]].forEach(([k, v]) => v && q.set(k, v)); return `${window.location.origin}${window.location.pathname}?${q}`; };
 const preWa = (pr) => { const d = (pr.phone || '').replace(/\D/g, ''); return `${d ? `https://wa.me/55${d}?text=` : 'https://wa.me/?text='}${encodeURIComponent(`Olá ${(pr.name || 'Atleta').trim()}! Complete sua ficha na Krya BJJ: ${preLink(pr)}`)}`; };
 const urlPre = () => { if (typeof window === 'undefined') return null; const q = new URLSearchParams(window.location.search), t = q.get('token'); return t ? { token: t.trim().toUpperCase(), name: q.get('n') || '', phone: q.get('p') || '', email: q.get('e') || '', referredByCode: (q.get('ref') || '').trim().toUpperCase(), used: false } : null; };
 const emv = (id, v) => `${id}${String(v.length).padStart(2, '0')}${v}`;
+
 function pixPayload({ key, name, city, amount, txid = '***' }) {
   let crc = 0xFFFF;
-  const p = emv('00', '01') + emv('26', emv('00', 'br.gov.bcb.pix') + emv('01', String(key || '').trim() || INITIAL_CONFIG.pixKey)) + emv('52', '0000') + emv('53', '986') + (amount ? emv('54', (+amount).toFixed(2)) : '') + emv('58', 'BR') + emv('59', (name || INITIAL_CONFIG.pixBeneficiary).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ]/g, '').toUpperCase().slice(0, 25)) + emv('60', (city || 'PORTO ALEGRE').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ]/g, '').toUpperCase().slice(0, 15)) + emv('62', emv('05', (txid || '***').replace(/[^a-zA-Z0-9]/g, '').slice(0, 25) || '***')) + '6304';
+  const p = emv('00', '01')
+    + emv('26', emv('00', 'br.gov.bcb.pix') + emv('01', String(key || '').trim() || INITIAL_CONFIG.pixKey))
+    + emv('52', '0000') + emv('53', '986')
+    + (amount ? emv('54', (+amount).toFixed(2)) : '')
+    + emv('58', 'BR')
+    + emv('59', (name || INITIAL_CONFIG.pixBeneficiary).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ]/g, '').toUpperCase().slice(0, 25))
+    + emv('60', (city || 'PORTO ALEGRE').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9 ]/g, '').toUpperCase().slice(0, 15))
+    + emv('62', emv('05', (txid || '***').replace(/[^a-zA-Z0-9]/g, '').slice(0, 25) || '***'))
+    + '6304';
   for (let i = 0; i < p.length; i++) { crc ^= p.charCodeAt(i) << 8; for (let j = 0; j < 8; j++) crc = (crc & 0x8000) ? ((crc << 1) ^ 0x1021) & 0xFFFF : (crc << 1) & 0xFFFF; }
   return p + crc.toString(16).toUpperCase().padStart(4, '0');
 }
+
 const bdayDays = (s) => { if (!s?.includes('-')) return null; const [, m, d] = s.split('-').map(Number); if (Number.isNaN(m) || Number.isNaN(d)) return null; const now = new Date(), t = new Date(now.getFullYear(), now.getMonth(), now.getDate()); let n = new Date(now.getFullYear(), m - 1, d); if (n < t) n = new Date(now.getFullYear() + 1, m - 1, d); return Math.round((n - t) / 86400000); };
 const isBday = (s) => bdayDays(s) === 0;
 const turnAge = (s, fb = 0) => s?.includes('-') ? Math.max(1, new Date().getFullYear() - (+s.split('-')[0] || fb)) : fb;
@@ -263,21 +407,22 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
         const api = await loadFaceApiRuntime(); apiRef.current = api; const URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
         await Promise.all([api.nets.tinyFaceDetector.loadFromUri(URL), api.nets.faceLandmark68Net.loadFromUri(URL), api.nets.faceRecognitionNet.loadFromUri(URL)]);
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
-        if (!active) return stream.getTracks().forEach(t => t.stop());
+        if (!active) { stream.getTracks().forEach(t => t.stop()); return; }
         if (videoRef.current) videoRef.current.srcObject = stream;
         setReady(true);
       } catch { if (active) setErr('Não foi possível abrir a câmera ou carregar o leitor facial.'); }
     })();
     return () => { active = false; stream?.getTracks().forEach(t => t.stop()); };
   }, [retry]);
+
   const capture = async () => {
     const api = apiRef.current; if (!videoRef.current || !ready || busy || !api) return;
     setBusy(true); setErr('');
     try {
       const det = await api.detectSingleFace(videoRef.current, new api.TinyFaceDetectorOptions()).withFaceLandmarks().withFaceDescriptor();
-      if (!det) return setErr('Rosto não detectado. Ajuste a luz e tente novamente.');
+      if (!det) { setErr('Rosto não detectado. Ajuste a luz e tente novamente.'); return; }
       const box = det.detection?.box, vw = videoRef.current.videoWidth || 640, vh = videoRef.current.videoHeight || 480;
-      if (!box || box.width < vw * 0.16 || box.height < vh * 0.16) return setErr('Aproxime mais o rosto da câmera.');
+      if (!box || box.width < vw * 0.16 || box.height < vh * 0.16) { setErr('Aproxime mais o rosto da câmera.'); return; }
       const c = document.createElement('canvas'); c.width = c.height = 240; const ctx = c.getContext('2d'); ctx.translate(240, 0); ctx.scale(-1, 1); ctx.drawImage(videoRef.current, 0, 0, 240, 240);
       const k = FACE_ANGLES[idx].id;
       setCaps(p => [...p.filter(x => x.angle !== k), { angle: k, photo: c.toDataURL('image/jpeg', 0.7) }]);
@@ -285,6 +430,7 @@ function FaceEnrollmentModal({ student, onSaveFaceData, onLogout }) {
       if (idx < 3) setIdx(idx + 1);
     } catch { setErr('Falha ao processar a captura.'); } finally { setBusy(false); }
   };
+
   return (
     <div className="fixed inset-0 bg-black/95 z-50 flex items-center justify-center p-4 overflow-y-auto">
       <div className="w-full max-w-sm bg-slate-900 border-2 border-amber-500/60 rounded-3xl p-5 space-y-4 my-auto">
@@ -305,10 +451,22 @@ function FacialTotemPanel({ students, professors = [], schedules, dueToleranceDa
   const [ready, setReady] = useState(false), [status, setStatus] = useState('loading'), [msg, setMsg] = useState('Carregando câmera e reconhecimento facial...'), [matched, setMatched] = useState(''), [matcher, setMatcher] = useState(null), [baseCount, setBaseCount] = useState(0), [voice, setVoice] = useState(true), [retry, setRetry] = useState(0), [reload, setReload] = useState(0);
   const voiceRef = useRef(voice); voiceRef.current = voice;
 
-  const playVideo = useCallback(() => { const s = streamRef.current, v = videoRef.current; if (!s || !v) return; if (!s.getVideoTracks().some(t => t.readyState === 'live')) return setRetry(x => x + 1); if (v.srcObject !== s) v.srcObject = s; requestAnimationFrame(() => v.play().catch(() => {})); }, []);
-  const backReady = useCallback(() => { if (resetRef.current) clearTimeout(resetRef.current); resetRef.current = setTimeout(() => { coolRef.current = false; setMatched(''); setStatus('ready'); setMsg('Posicione o rosto em frente à câmera'); playVideo(); }, 3500); }, [playVideo]);
+  const playVideo = useCallback(() => {
+    const s = streamRef.current, v = videoRef.current;
+    if (!s || !v) return;
+    if (!s.getVideoTracks().some(t => t.readyState === 'live')) { setRetry(x => x + 1); return; }
+    if (v.srcObject !== s) v.srcObject = s;
+    requestAnimationFrame(() => { v.play().catch(() => {}); });
+  }, []);
+
+  const backReady = useCallback(() => {
+    if (resetRef.current) clearTimeout(resetRef.current);
+    resetRef.current = setTimeout(() => { coolRef.current = false; setMatched(''); setStatus('ready'); setMsg('Posicione o rosto em frente à câmera'); playVideo(); }, 3500);
+  }, [playVideo]);
+
   useEffect(() => () => { if (resetRef.current) clearTimeout(resetRef.current); }, []);
   useEffect(() => { if (typeof window !== 'undefined' && 'speechSynthesis' in window) { const h = () => pickBestFemalePtBrVoice(); window.speechSynthesis.addEventListener('voiceschanged', h); return () => window.speechSynthesis.removeEventListener('voiceschanged', h); } }, []);
+
   useEffect(() => {
     let active = true;
     (async () => {
@@ -316,14 +474,16 @@ function FacialTotemPanel({ students, professors = [], schedules, dueToleranceDa
       try {
         const api = await loadFaceApiRuntime(); apiRef.current = api; const URL = 'https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model';
         await Promise.all([api.nets.tinyFaceDetector.loadFromUri(URL), api.nets.faceLandmark68Net.loadFromUri(URL), api.nets.faceRecognitionNet.loadFromUri(URL)]);
-        let s = streamRef.current; if (!s?.getVideoTracks().some(t => t.readyState === 'live')) { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false }); streamRef.current = s; }
-        if (!active) return s.getTracks().forEach(t => t.stop());
+        let s = streamRef.current;
+        if (!s?.getVideoTracks().some(t => t.readyState === 'live')) { s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false }); streamRef.current = s; }
+        if (!active) { s.getTracks().forEach(t => t.stop()); return; }
         if (videoRef.current) { videoRef.current.srcObject = s; await videoRef.current.play().catch(() => {}); }
         if (active) { setReady(true); setStatus('ready'); setMsg('Posicione o rosto em frente à câmera'); }
       } catch { if (active) { setReady(false); setStatus('error'); setMsg('Erro ao acessar a câmera ou carregar o leitor facial.'); } }
     })();
     return () => { active = false; streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; };
   }, [retry]);
+
   useEffect(() => { if (status === 'ready') playVideo(); }, [status, playVideo]);
 
   const sig = useMemo(() => `${students.map(s => `${s.id}:${s.faceDescriptors?.length || 0}`).join('|')}__${professors.filter(p => !['admin', 'reception_admin'].includes(p.role)).map(p => `prof:${p.id}:${p.faceDescriptors?.length || 0}`).join('|')}__${reload}`, [students, professors, reload]);
@@ -343,7 +503,7 @@ function FacialTotemPanel({ students, professors = [], schedules, dueToleranceDa
         if (!det) { if (++streakRef.current >= 4) setMsg('Rosto não detectado — aproxime ou melhore a luz'); return; }
         streakRef.current = 0;
         const best = matcher.findBestMatch(det.descriptor);
-        if (best.label === 'unknown') { coolRef.current = true; setMatched('Rosto não cadastrado'); setStatus('unregistered'); setMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.'); speakTotemMessage('Rosto não cadastrado. Procure a equipe.', voiceRef.current); return backReady(); }
+        if (best.label === 'unknown') { coolRef.current = true; setMatched('Rosto não cadastrado'); setStatus('unregistered'); setMsg('Faça o cadastro facial de 4 ângulos no app ou procure a equipe.'); speakTotemMessage('Rosto não cadastrado. Procure a equipe.', voiceRef.current); backReady(); return; }
         const nowMs = Date.now(); if (nowMs - (seenRef.current.get(best.label) || 0) < TOTEM_ANTI_REBOTE_MS) return;
         const now = new Date(nowMs), dStr = todayPt(now), sched = matchSchedNow(r.sc.current, now);
         if (best.label.startsWith('prof:')) {
@@ -352,7 +512,7 @@ function FacialTotemPanel({ students, professors = [], schedules, dueToleranceDa
           if (!sched) { setStatus('outside'); setMsg('Fora do horário de check-in (-10/+15 min).'); speakTotemMessage('Fora do horário de check-in.', voiceRef.current); }
           else if (hasProfAtt(prof, sched.id, dStr)) { setStatus('already'); setMsg(`Aula de ${sched.time} já registrada/pendente hoje.`); speakTotemMessage('Presença já registrada hoje.', voiceRef.current); }
           else { await r.prof.current?.(prof, sched, dStr); setStatus('pending_teacher'); setMsg(`Enviado para aprovação do Admin/Master • ${sched.time}`); speakTotemMessage('Aula registrada. Aguardando aprovação.', voiceRef.current); }
-          return backReady();
+          backReady(); return;
         }
         const st = r.st.current.find(s => s.id === best.label); if (!st) return;
         coolRef.current = true; seenRef.current.set(best.label, nowMs); setMatched(st.name);
@@ -448,7 +608,6 @@ export default function App() {
   const [staffSchedId, setStaffSchedId] = useState(() => sortSched(INITIAL_SCHEDULES)[0]?.id || ''), [profTab, setProfTab] = useState('chamada'), [promoMode, setPromoMode] = useState('student'), [admView, setAdmView] = useState('menu'), [admQ, setAdmQ] = useState(''), [admOnlyPend, setAdmOnlyPend] = useState(false), [sharePre, setSharePre] = useState(null);
 
   const [scTime, setScTime] = useState('18:30'), [scTitle, setScTitle] = useState(''), [scTatame, setScTatame] = useState('Tatame 1'), [scDays, setScDays] = useState('Seg a Sex'), [editSc, setEditSc] = useState(null);
-  const [stkName, setStkName] = useState(''), [stkQty, setStkQty] = useState('10'), [stkCost, setStkCost] = useState('0'), [stkPrice, setStkPrice] = useState('0');
   const [showPrProf, setShowPrProf] = useState(false), [prName, setPrName] = useState(''), [prBirth, setPrBirth] = useState(''), [prPhoto, setPrPhoto] = useState(''), [viewPrId, setViewPrId] = useState(null);
   const [showForgot, setShowForgot] = useState(false), [fEmail, setFEmail] = useState(''), [fVer, setFVer] = useState(''), [fErr, setFErr] = useState(''), [recSt, setRecSt] = useState(null), [searchingRec, setSearchingRec] = useState(false);
 
@@ -458,8 +617,8 @@ export default function App() {
 
   const [showFamReq, setShowFamReq] = useState(false), [rqA, setRqA] = useState(1), [rqK, setRqK] = useState(2), [rqMem, setRqMem] = useState(''), [showPass, setShowPass] = useState(false), [newPass, setNewPass] = useState(''), [showPix, setShowPix] = useState(false), [pixStep, setPixStep] = useState('choose'), [copiedPix, setCopiedPix] = useState(false);
   const [paySt, setPaySt] = useState(null), [feeSt, setFeeSt] = useState(null), [feeVal, setFeeVal] = useState(''), [credSt, setCredSt] = useState(null), [credDate, setCredDate] = useState(''), [credAmt, setCredAmt] = useState(''), [credBal, setCredBal] = useState('');
-  const [editSt, setEditSt] = useState(null), [editPr, setEditPr] = useState(null), [editPre, setEditPre] = useState(null), [delConf, setDelConf] = useState(false), [bulkResetCat, setBulkResetCat] = useState('');
-  const [npfName, setNpfName] = useState(''), [npfRole, setNpfRole] = useState('prof'), [npfBelt, setNpfBelt] = useState('preta'), [npfDeg, setNpfDeg] = useState(0), [npfPhoto, setNpfPhoto] = useState(''), [lastPr, setLastPr] = useState(null);
+  const [editSt, setEditSt] = useState(null), [editPr, setEditPr] = useState(null), [editPre, setEditPre] = useState(null), [delConf, setDelConf] = useState(false);
+  const [npfName, setNpfName] = useState(''), [npfRole, setNpfRole] = useState('prof'), [npfBelt, setNpfBelt] = useState('preta'), [npfDeg, setNpfDeg] = useState(0), [lastPr, setLastPr] = useState(null);
 
   const errNotify = (m) => { setErrMsg(m); setTimeout(() => setErrMsg(p => p === m ? '' : p), 5000); };
   const toastNotify = (m) => { setToast(m); setTimeout(() => setToast(p => p === m ? '' : p), 3500); };
@@ -472,7 +631,7 @@ export default function App() {
     if (typeof window === 'undefined') return;
     const onPop = () => {
       const hit = [[showRef, () => setShowRef(false)], [mateHistId, () => setMateHistId(null)], [viewPrId, () => setViewPrId(null)], [editSt, () => { setEditSt(null); setDelConf(false); }], [editPr, () => { setEditPr(null); setDelConf(false); }], [editPre, () => { setEditPre(null); setDelConf(false); }], [editSc, () => setEditSc(null)], [showPreMod, () => setShowPreMod(false)], [showPix, () => setShowPix(false)], [showPass, () => setShowPass(false)], [showFamReq, () => setShowFamReq(false)], [showPrProf, () => setShowPrProf(false)], [showInst, () => setShowInst(false)], [paySt, () => setPaySt(null)], [feeSt, () => setFeeSt(null)], [credSt, () => setCredSt(null)]].find(([v]) => Boolean(v));
-      if (hit) return hit[1]();
+      if (hit) { hit[1](); return; }
       if (admView !== 'menu') { setAdmView('menu'); setQ(''); setAdmOnlyPend(false); } else if (folder) { setFolder(null); setQ(''); } else if (stTab !== 'inicio') setStTab('inicio'); else if (profTab !== 'chamada') setProfTab('chamada');
     };
     window.addEventListener('popstate', onPop); return () => window.removeEventListener('popstate', onPop);
@@ -487,7 +646,6 @@ export default function App() {
   const curSt = useMemo(() => students.find(s => s.id === stId) || null, [students, stId]);
   const curPr = useMemo(() => professors.find(p => p.id === prId) || null, [professors, prId]);
   const viewPr = useMemo(() => professors.find(p => p.id === viewPrId) || null, [professors, viewPrId]);
-  const mateSt = useMemo(() => students.find(s => s.id === mateHistId) || null, [students, mateHistId]);
   const isPromoAdm = Boolean(role === 'student' && curSt?.isPromotedAdmin), isAnyAdm = ['master', 'admin', 'reception_admin'].includes(role) || isPromoAdm;
   const actor = isPromoAdm && curSt?.name ? `${curSt.name} (Aluno/Admin)` : curPr?.name || { master: 'Master', reception_admin: 'Admin Recepção', admin: 'Admin', prof: 'Professor' }[role] || 'Sistema';
   const onlyProfs = useMemo(() => professors.filter(p => !['admin', 'reception_admin'].includes(p.role)), [professors]);
@@ -544,9 +702,9 @@ export default function App() {
     let ch = null;
     try {
       ch = supabase.channel('krya-realtime')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_students' }, (p) => { if (p.eventType === 'DELETE') return p.old?.id && setStudents(prev => prev.filter(x => x.id !== p.old.id)); const rec = recOf(p.new); if (!rec?.id) return; setStudents(prev => { const ex = prev.find(x => x.id === rec.id), m = mergeSt(ex, rec); return ex ? prev.map(x => x.id === rec.id ? m : x) : [...prev, m]; }); })
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (p) => { if (p.eventType === 'DELETE') { const id = p.old?.id; if (id && ![SCHEDULES_CLOUD_ID, CONFIG_CLOUD_ID, AUDIT_LOGS_CLOUD_ID, FINANCES_STOCK_CLOUD_ID].includes(id)) setProfessors(prev => prev.filter(x => x.id !== id)); return; } const rec = recOf(p.new); if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) return setSchedules(sortSched(rec.schedules)); if (rec?.id === CONFIG_CLOUD_ID && rec.config) return setConfig(normCfg(rec.config)); if (rec?.id === FINANCES_STOCK_CLOUD_ID && rec.masterFinance) return setFinance(normFin(rec.masterFinance)); if (rec?.id === AUDIT_LOGS_CLOUD_ID && Array.isArray(rec.logs)) return setLogs(rec.logs); if (rec?.id && !rec.isSystemConfig) { const np = { ...rec, pendingTeacherCheckins: profQueue(rec) }; setProfessors(prev => prev.some(x => x.id === np.id) ? prev.map(x => x.id === np.id ? np : x) : [...prev, np]); } })
-        .on('postgres_changes', { event: '*', schema: 'public', table: PREREGS_TABLE }, (p) => { if (p.eventType === 'DELETE') return p.old?.token && setPreRegs(prev => prev.filter(x => x.token !== p.old.token)); const rec = recOf(p.new); if (!rec?.token) return; const n = { ...rec, used: isUsed(rec.used) }; setPreRegs(prev => dedupePre(prev.some(x => x.token === n.token) ? prev.map(x => x.token === n.token ? n : x) : [n, ...prev])); })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_students' }, (p) => { if (p.eventType === 'DELETE') { if (p.old?.id) setStudents(prev => prev.filter(x => x.id !== p.old.id)); return; } const rec = recOf(p.new); if (!rec?.id) return; setStudents(prev => { const ex = prev.find(x => x.id === rec.id), m = mergeSt(ex, rec); return ex ? prev.map(x => x.id === rec.id ? m : x) : [...prev, m]; }); })
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'krya_professors' }, (p) => { if (p.eventType === 'DELETE') { const id = p.old?.id; if (id && ![SCHEDULES_CLOUD_ID, CONFIG_CLOUD_ID, AUDIT_LOGS_CLOUD_ID, FINANCES_STOCK_CLOUD_ID].includes(id)) setProfessors(prev => prev.filter(x => x.id !== id)); return; } const rec = recOf(p.new); if (rec?.id === SCHEDULES_CLOUD_ID && Array.isArray(rec.schedules)) { setSchedules(sortSched(rec.schedules)); return; } if (rec?.id === CONFIG_CLOUD_ID && rec.config) { setConfig(normCfg(rec.config)); return; } if (rec?.id === FINANCES_STOCK_CLOUD_ID && rec.masterFinance) { setFinance(normFin(rec.masterFinance)); return; } if (rec?.id === AUDIT_LOGS_CLOUD_ID && Array.isArray(rec.logs)) { setLogs(rec.logs); return; } if (rec?.id && !rec.isSystemConfig) { const np = { ...rec, pendingTeacherCheckins: profQueue(rec) }; setProfessors(prev => prev.some(x => x.id === np.id) ? prev.map(x => x.id === np.id ? np : x) : [...prev, np]); } })
+        .on('postgres_changes', { event: '*', schema: 'public', table: PREREGS_TABLE }, (p) => { if (p.eventType === 'DELETE') { if (p.old?.token) setPreRegs(prev => prev.filter(x => x.token !== p.old.token)); return; } const rec = recOf(p.new); if (!rec?.token) return; const n = { ...rec, used: isUsed(rec.used) }; setPreRegs(prev => dedupePre(prev.some(x => x.token === n.token) ? prev.map(x => x.token === n.token ? n : x) : [n, ...prev])); })
         .subscribe();
     } catch {}
     return () => { try { if (ch && supabase) supabase.removeChannel(ch); } catch {} };
@@ -606,15 +764,16 @@ export default function App() {
   };
   const doLogin = (e) => {
     e.preventDefault(); setLoginErr(''); setPromoMode('student'); setStTab('inicio'); setAdmView('menu'); setAdmQ(''); setSharePre(null);
-    const u = loginIn.trim(), p = passIn.trim(); if (!u || !p) return setLoginErr('Informe seu login/código/e-mail e senha para entrar.');
+    const u = loginIn.trim(), p = passIn.trim();
+    if (!u || !p) { setLoginErr('Informe seu login/código/e-mail e senha para entrar.'); return; }
     if (u.toLowerCase() === 'master' && p === config.masterPass) { setPrId(null); setRole('master'); setTab('alunos'); setFolder(null); return; }
-    if (u.toLowerCase() === (config.totemLogin || 'totem').toLowerCase() && p === (config.totemPass || 'totem123')) { setPrId(null); setStId(null); return setRole('totem'); }
+    if (u.toLowerCase() === (config.totemLogin || 'totem').toLowerCase() && p === (config.totemPass || 'totem123')) { setPrId(null); setStId(null); setRole('totem'); return; }
     const staff = professors.find(x => x.login?.toLowerCase() === u.toLowerCase() && x.password === p);
     if (staff) { setPrId(staff.id); if (['admin', 'reception_admin'].includes(staff.role)) { setRole(staff.role); setAdmView('menu'); setTab('alunos'); setFolder(null); } else { setProfTab('chamada'); setRole('prof'); } return; }
     if (u.toLowerCase() === 'admin' && p === config.adminPass) { setPrId(null); setRole('admin'); setAdmView('menu'); return; }
-    if (u.toLowerCase() === 'prof' && p === config.profPass) { setPrId(null); setProfTab('chamada'); return setRole('prof'); }
+    if (u.toLowerCase() === 'prof' && p === config.profPass) { setPrId(null); setProfTab('chamada'); setRole('prof'); return; }
     const st = students.find(x => x.code.toLowerCase() === u.toLowerCase() || (x.email && x.email.toLowerCase() === u.toLowerCase()));
-    if (st && p === st.password) { setStId(st.id); setStTab('inicio'); return setRole('student'); }
+    if (st && p === st.password) { setStId(st.id); setStTab('inicio'); setRole('student'); return; }
     setLoginErr('Login ou senha inválidos. Verifique seu código de aluno ou senha da equipe.');
   };
   const doInstall = async () => { if (installEv) { installEv.prompt(); const { outcome } = await installEv.userChoice; if (outcome === 'accepted') setInstalled(true); setInstallEv(null); } else { pushNav({ modal: 'install' }); setShowInst(true); } };
@@ -657,10 +816,11 @@ export default function App() {
         return (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 overflow-y-auto">
             <form onSubmit={async (e) => {
-              e.preventDefault(); if (!validPass(editSt.password)) return errNotify('A senha do aluno deve ter pelo menos 4 caracteres.');
+              e.preventDefault();
+              if (!validPass(editSt.password)) { errNotify('A senha do aluno deve ter pelo menos 4 caracteres.'); return; }
               const famRole = editSt.familyRole || 'individual', titId = famRole === 'dependente' ? (editSt.familyTitularId || '') : '';
-              if (famRole === 'dependente' && !titId) return errNotify('Selecione o irmão/aluno titular.');
-              if (famRole === 'titular' && !fc.isValidFamily) return errNotify('Plano Familiar exige ao menos 2 pessoas.');
+              if (famRole === 'dependente' && !titId) { errNotify('Selecione o irmão/aluno titular.'); return; }
+              if (famRole === 'titular' && !fc.isValidFamily) { errNotify('Plano Familiar exige ao menos 2 pessoas.'); return; }
               const paidNow = editSt.paymentStatus === 'Em dia', nowD = new Date(), prev = refs.st.current.find(s => s.id === editSt.id);
               const beltChg = Boolean(prev && prev.beltId !== editSt.beltId), degChg = Boolean(prev && (+prev.degrees || 0) !== (+editSt.degrees || 0)), gradChg = beltChg || degChg;
               const rawCls = gradChg ? 0 : (+editSt.classesInCurrentDegree || 0), lockCls = ownAdm ? Math.min(rawCls, +prev?.classesInCurrentDegree || 0) : rawCls;
@@ -705,7 +865,7 @@ export default function App() {
             <div className="grid grid-cols-2 gap-2"><input type="text" required placeholder="WhatsApp *" value={cPhone} onChange={(e) => setCPhone(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /><input type="email" required placeholder="E-mail *" value={cEmail} onChange={(e) => setCEmail(e.target.value)} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /></div>
             <input type="date" required value={cBirth} onChange={(e) => setCBirth(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
             {isMin && <div className="bg-slate-950 border border-amber-500/40 rounded-xl p-3 space-y-2"><input type="text" required placeholder="Responsável *" value={cGName} onChange={(e) => setCGName(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" /><div className="grid grid-cols-2 gap-2"><input type="text" required placeholder="CPF *" value={cGCpf} onChange={(e) => setCGCpf(e.target.value)} className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" /><input type="text" required placeholder="RG *" value={cGRg} onChange={(e) => setCGRg(e.target.value)} className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" /></div><input type="text" required placeholder="WhatsApp responsável *" value={cGPhone} onChange={(e) => setCGPhone(e.target.value)} className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-sm" /></div>}
-            <div className="grid grid-cols-3 gap-2"><input type="text" required maxLength={8} placeholder="CEP *" value={cCep} onChange={async (e) => { const cl = e.target.value.replace(/\D/g, ''); setCCep(cl); if (cl.length === 8) try { const d = await (await fetch(`https://viacep.com.br/ws/${cl}/json/`)).json(); if (!d.erro) setCAddr(`${d.logradouro}, ${d.bairro} - ${d.localidade}/${d.uf}`); } catch {} }} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /><input type="text" required placeholder="Nº *" value={cNum} onChange={(e) => setCNum(e.target.value)} className="col-span-2 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /></div>
+            <div className="grid grid-cols-3 gap-2"><input type="text" required maxLength={8} placeholder="CEP *" value={cCep} onChange={async (e) => { const cl = e.target.value.replace(/\D/g, ''); setCCep(cl); if (cl.length === 8) { try { const d = await (await fetch(`https://viacep.com.br/ws/${cl}/json/`)).json(); if (!d.erro) setCAddr(`${d.logradouro}, ${d.bairro} - ${d.localidade}/${d.uf}`); } catch {} } }} className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /><input type="text" required placeholder="Nº *" value={cNum} onChange={(e) => setCNum(e.target.value)} className="col-span-2 bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" /></div>
             <input type="text" required placeholder="Endereço *" value={cAddr} onChange={(e) => setCAddr(e.target.value)} className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2.5 text-sm" />
             <div className="grid grid-cols-5 gap-2">{[5, 10, 15, 20, 25].map(d => <button type="button" key={d} onClick={() => setCDue(d)} className={`py-2 rounded-xl text-xs font-bold border ${cDue === d ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 border-slate-800'}`}>Dia {d}</button>)}</div>
             <label className="flex items-center gap-2 text-xs font-bold text-amber-300"><input type="checkbox" checked={cFam} onChange={(e) => setCFam(e.target.checked)} />Plano Familiar</label>
@@ -732,7 +892,7 @@ export default function App() {
           {!installed && <button type="button" onClick={doInstall} className="w-full py-2.5 rounded-xl bg-slate-800 text-slate-200 font-bold text-xs flex items-center justify-center gap-2"><Download className="w-4 h-4 text-amber-400" /> Instalar App no Celular</button>}
         </form>
       </div>
-      {showForgot && <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50"><div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4"><div className="flex justify-between"><h3 className="font-bold text-amber-400">Recuperar Senha</h3><button type="button" onClick={() => setShowForgot(false)}><X className="w-4 h-4" /></button></div>{!recSt ? <form onSubmit={async (e) => { e.preventDefault(); setSearchingRec(true); try { const f = students.find(s => s.email?.trim().toLowerCase() === fEmail.trim().toLowerCase() && (s.birthDate === fVer.trim() || (s.phone || '').replace(/\D/g, '').slice(-4) === fVer.replace(/\D/g, ''))); f ? setRecSt(f) : setFErr('Dados não conferem.'); } finally { setSearchingRec(false); } }} className="space-y-3"><input type="email" required placeholder="E-mail" value={fEmail} onChange={(e) => setFEmail(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" /><input type="text" required placeholder="Data (AAAA-MM-DD) ou 4 dígitos" value={fVer} onChange={(e) => setFVer(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />{fErr && <p className="text-xs text-red-400">{fErr}</p>}<button type="submit" disabled={searchingRec} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Recuperar</button></form> : <div className="space-y-3 text-xs"><div className="bg-slate-950 p-3 rounded-xl">Login: <strong className="text-amber-400">{recSt.code}</strong> • Senha: <strong className="text-emerald-400">{recSt.password}</strong></div><a href={recMail(recSt.email, recSt.name, recSt.code, recSt.password)} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold block text-center">Enviar por E-mail</a></div>}</div></div>}
+      {showForgot && <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50"><div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-sm w-full space-y-4"><div className="flex justify-between"><h3 className="font-bold text-amber-400">Recuperar Senha</h3><button type="button" onClick={() => setShowForgot(false)}><X className="w-4 h-4" /></button></div>{!recSt ? <form onSubmit={async (e) => { e.preventDefault(); setSearchingRec(true); try { const f = students.find(s => s.email?.trim().toLowerCase() === fEmail.trim().toLowerCase() && (s.birthDate === fVer.trim() || (s.phone || '').replace(/\D/g, '').slice(-4) === fVer.replace(/\D/g, ''))); if (f) setRecSt(f); else setFErr('Dados não conferem.'); } finally { setSearchingRec(false); } }} className="space-y-3"><input type="email" required placeholder="E-mail" value={fEmail} onChange={(e) => setFEmail(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" /><input type="text" required placeholder="Data (AAAA-MM-DD) ou 4 dígitos" value={fVer} onChange={(e) => setFVer(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-sm" />{fErr && <p className="text-xs text-red-400">{fErr}</p>}<button type="submit" disabled={searchingRec} className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 text-xs font-bold">Recuperar</button></form> : <div className="space-y-3 text-xs"><div className="bg-slate-950 p-3 rounded-xl">Login: <strong className="text-amber-400">{recSt.code}</strong> • Senha: <strong className="text-emerald-400">{recSt.password}</strong></div><a href={recMail(recSt.email, recSt.name, recSt.code, recSt.password)} className="w-full py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold block text-center">Enviar por E-mail</a></div>}</div></div>}
       {instModal}</div>
     );
   }
@@ -820,7 +980,7 @@ export default function App() {
       <div className="max-w-4xl mx-auto px-4 pt-4 space-y-3">
         {banners}{bdayBanner(true)}
         <div className="flex gap-2 overflow-x-auto pb-2">{[['alunos', `Turmas & Equipe (${students.length + onlyProfs.length + promoSts.length})`], ['horarios', `Horários & Presenças (${pendStEntries.length + pendPrEntries.length})`], ['precadastro', `Pré-Cadastrados (${pendPre.length})`], ['cadastrados', `Cadastrados (${students.length})`], ['financeiro', `Financeiro (${ovCnt} venc. • ${famReqs.length + awCnt} pend.)`], ['controle_master', 'Finanças & Estoque'], ['historico', `Histórico (${logs.length})`], ['config', 'Configurações']].map(([id, l]) => <button key={id} onClick={() => { setTab(id); setFolder(null); setQ(''); }} className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap ${tab === id ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 border border-slate-800'}`}>{l}</button>)}</div>
-        {tab === 'alunos' && (!folder ? <div className="grid sm:grid-cols-2 gap-3">{folders.map(([id, t, sub, items]) => <button key={id} onClick={() => { setFolder(id); setQ(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center text-left"><div className="flex items-center gap-3.5"><Folder className="w-6 h-6 text-amber-400" /><div><div className="font-black text-base">{t}</div><div className="text-xs text-slate-400">{sub}</div></div></div><span className="px-2.5 py-1 rounded-full bg-slate-950 text-xs font-black text-amber-400">{items.length}</span></button>)}</div> : <div className="space-y-3"><button onClick={() => setFolder(null)} className="text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-900">← Pastas</button><input type="text" placeholder="Buscar..." value={q} onChange={(e) => setQ(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />{folder === 'professores' ? <div className="space-y-3">{onlyProfs.filter(p => matchQ(p, qN)).map(p => <div key={p.id} onClick={() => setViewPrId(p.id)} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center cursor-pointer"><div><div className="font-bold text-sm">{p.name} <span className="text-[10px] text-amber-400">({roleLabel(p.role)})</span></div><div className="text-xs text-slate-400">{profStats(p, config.teacherClassRate ?? 36).currentClasses} aula(s) no mês</div></div><button onClick={(e) => { e.stopPropagation(); setEditPr({ ...p, adminPermissions: normPerms(p) }); }} className="p-2 rounded-xl bg-slate-800 text-amber-400"><Settings className="w-4 h-4" /></button></div>)}<form onSubmit={async (e) => { e.preventDefault(); if (!npfName.trim()) return; const cr = staffCreds(npfName.trim(), npfRole); await savePr({ id: uid('staff'), name: npfName.trim(), role: npfRole, ...cr, ratePerClass: +(config.teacherClassRate ?? 36), taughtHistory: [], beltId: npfRole === 'prof' ? npfBelt : 'preta', degrees: npfRole === 'prof' ? +npfDeg : 0, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: npfPhoto }); setLastPr(cr); setNpfName(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2"><input type="text" placeholder="Nome" value={npfName} onChange={(e) => setNpfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /><button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Adicionar Equipe</button>{lastPr && <div className="text-xs text-emerald-400 font-mono">{lastPr.login} / {lastPr.password}</div>}</form></div> : <div className="grid sm:grid-cols-2 gap-3">{(curFold?.[3] || []).filter(s => matchQ(s, qN)).map(stCard)}</div>}</div>)}
+        {tab === 'alunos' && (!folder ? <div className="grid sm:grid-cols-2 gap-3">{folders.map(([id, t, sub, items]) => <button key={id} onClick={() => { setFolder(id); setQ(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center text-left"><div className="flex items-center gap-3.5"><Folder className="w-6 h-6 text-amber-400" /><div><div className="font-black text-base">{t}</div><div className="text-xs text-slate-400">{sub}</div></div></div><span className="px-2.5 py-1 rounded-full bg-slate-950 text-xs font-black text-amber-400">{items.length}</span></button>)}</div> : <div className="space-y-3"><button onClick={() => setFolder(null)} className="text-xs font-bold text-amber-400 px-2.5 py-1.5 rounded-xl bg-slate-900">← Pastas</button><input type="text" placeholder="Buscar..." value={q} onChange={(e) => setQ(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />{folder === 'professores' ? <div className="space-y-3">{onlyProfs.filter(p => matchQ(p, qN)).map(p => <div key={p.id} onClick={() => setViewPrId(p.id)} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center cursor-pointer"><div><div className="font-bold text-sm">{p.name} <span className="text-[10px] text-amber-400">({roleLabel(p.role)})</span></div><div className="text-xs text-slate-400">{profStats(p, config.teacherClassRate ?? 36).currentClasses} aula(s) no mês</div></div><button onClick={(e) => { e.stopPropagation(); setEditPr({ ...p, adminPermissions: normPerms(p) }); }} className="p-2 rounded-xl bg-slate-800 text-amber-400"><Settings className="w-4 h-4" /></button></div>)}<form onSubmit={async (e) => { e.preventDefault(); if (!npfName.trim()) return; const cr = staffCreds(npfName.trim(), npfRole); await savePr({ id: uid('staff'), name: npfName.trim(), role: npfRole, ...cr, ratePerClass: +(config.teacherClassRate ?? 36), taughtHistory: [], beltId: npfRole === 'prof' ? npfBelt : 'preta', degrees: npfRole === 'prof' ? +npfDeg : 0, adminPermissions: { ...DEFAULT_ADMIN_PERMISSIONS }, photo: '' }); setLastPr(cr); setNpfName(''); }} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2"><input type="text" placeholder="Nome" value={npfName} onChange={(e) => setNpfName(e.target.value)} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /><button type="submit" className="w-full py-2.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">Adicionar Equipe</button>{lastPr && <div className="text-xs text-emerald-400 font-mono">{lastPr.login} / {lastPr.password}</div>}</form></div> : <div className="grid sm:grid-cols-2 gap-3">{(curFold?.[3] || []).filter(s => matchQ(s, qN)).map(stCard)}</div>}</div>)}
         {tab === 'horarios' && <div className="space-y-3">{pendPrEntries.map(({ prof, checkin: c }) => <div key={c.id} className="bg-emerald-500/10 border border-emerald-500/40 rounded-2xl p-3 flex justify-between items-center text-xs"><div><strong>{prof.name}</strong> • {c.date} • {c.label}</div><button onClick={async () => { const rem = profQueue(prof).filter(x => x.id !== c.id); await savePr({ ...prof, taughtHistory: [{ id: uid('prof_att'), date: c.date, competence: curComp, scheduleId: c.scheduleId || '', label: c.label, amount: +(prof.ratePerClass ?? config.teacherClassRate ?? 36) || 0 }, ...(prof.taughtHistory || [])], pendingTeacherCheckins: rem, pendingTeacherCheckin: rem[0] || null }); }} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-black">Aprovar Aula</button></div>)}{pendStEntries.map(({ student: s, checkin: c }) => <div key={c.id} className="bg-slate-900 border border-slate-800 p-3 rounded-xl flex justify-between items-center text-xs"><div><strong>{s.name}</strong> • {c.date} • {c.label}</div><button onClick={async () => { const rem = stQueue(s).filter(x => x.id !== c.id); await saveSt({ ...s, classesInCurrentDegree: (+s.classesInCurrentDegree || 0) + 1, attendanceHistory: addAtt(s, c.label, actor, c.date, c.scheduleId || ''), pendingCheckins: rem, pendingCheckin: rem[0] || null }); }} className="px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 font-bold">Confirmar</button></div>)}{orderedSched.map(sc => <div key={sc.id} className="flex justify-between items-center bg-slate-900 border border-slate-800 p-3 rounded-xl text-xs"><div><strong>{sc.time}</strong> {sc.title} • {sc.tatame}</div><div className="flex gap-1.5"><button onClick={() => setEditSc({ ...sc })} className="p-2 rounded-lg bg-slate-800"><Settings className="w-4 h-4" /></button><button onClick={() => saveSched(schedules.filter(x => x.id !== sc.id))} className="p-2 rounded-lg bg-slate-800 text-red-400"><Trash2 className="w-4 h-4" /></button></div></div>)}<form onSubmit={async (e) => { e.preventDefault(); if (!scTitle.trim()) return; await saveSched([...schedules, { id: uid('h'), time: scTime, title: scTitle.trim(), tatame: scTatame, days: scDays }]); setScTitle(''); }} className="flex gap-2"><input type="time" value={scTime} onChange={(e) => setScTime(e.target.value)} className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm" /><input type="text" placeholder="Turma" value={scTitle} onChange={(e) => setScTitle(e.target.value)} className="flex-1 bg-slate-900 border border-slate-800 rounded-xl px-3 py-2 text-sm" /><button type="submit" className="px-4 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs">+ Horário</button></form></div>}
         {tab === 'precadastro' && pendPre.map(p => <div key={p.token} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex justify-between items-center"><div><div className="font-bold">{p.name}</div><div className="text-xs text-slate-400">{p.phone} • {p.email}</div></div><div className="flex gap-2"><a href={preWa(p)} target="_blank" rel="noreferrer" className="px-3 py-1.5 rounded-xl bg-emerald-500 text-slate-950 text-xs font-bold">WhatsApp</a><button onClick={() => setEditPre({ ...p })} className="p-2 rounded-xl bg-slate-800"><Settings className="w-4 h-4" /></button></div></div>)}
         {tab === 'cadastrados' && <div className="space-y-2.5"><input type="text" placeholder="Buscar..." value={q} onChange={(e) => setQ(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />{ordSts.filter(s => matchQ(s, qN)).map(stCard)}</div>}
