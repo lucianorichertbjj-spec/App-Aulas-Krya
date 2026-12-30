@@ -367,14 +367,6 @@ function mergeSt(ex, st) {
   };
 }
 
-function propFee(fee, dueDay, from = new Date()) {
-  const b = +fee || 0; if (b <= 0) return 0;
-  const td = Math.min(28, Math.max(1, +dueDay || 5)), s = new Date(from.getFullYear(), from.getMonth(), from.getDate());
-  let y = s.getFullYear(), m = s.getMonth(), nd = new Date(y, m, Math.min(td, new Date(y, m + 1, 0).getDate()));
-  if (nd <= s) { m = (m + 1) % 12; if (!m) y++; nd = new Date(y, m, Math.min(td, new Date(y, m + 1, 0).getDate())); }
-  return Math.max(1, Math.round((b * Math.max(1, Math.round((nd - s) / 86400000))) / 30));
-}
-
 function finState(st, all, tol = 0) {
   const dep = st.familyRole === 'dependente' && Boolean(st.familyTitularId), ref = (dep ? all.find(s => s.id === st.familyTitularId) : st) || st;
   const now = new Date(), cur = compKey(now), dueDay = +ref.dueDay || 5, ck = cycleKey(dueDay, now), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
@@ -382,7 +374,7 @@ function finState(st, all, tol = 0) {
   const paid = ref.paymentStatus === 'Em dia' && (ref.paidCompetence === cur || ref.lastPaidDate?.startsWith(cur)) && (!reached || ref.lastUnblockedCycleKey === ck);
   const overdue = !paid && ref.paymentStatus !== 'Aguardando aprovação' && (ref.paymentStatus === 'Vencido' || reached);
   const status = paid ? 'Em dia' : ref.paymentStatus === 'Aguardando aprovação' ? 'Aguardando aprovação' : overdue ? 'Vencido' : 'Pendente';
-  const rep = reportState(st, now.getTime()), cred = dep ? 0 : Math.max(0, +ref.creditBalance || 0), raw = dep ? 0 : propFee(ref.fee, dueDay, now), disc = dep ? 0 : Math.min(raw, cred);
+  const rep = reportState(st, now.getTime()), cred = dep ? 0 : Math.max(0, +ref.creditBalance || 0), raw = dep ? 0 : Math.max(0, +ref.fee || 0), disc = dep ? 0 : Math.min(raw, cred);
   return { isDependent: dep, titular: ref, paymentStatus: status, dueDay, currentCycleKey: ck, fee: dep ? 0 : ref.fee, creditBalance: cred, discountApplied: disc, chargeAmount: dep ? 0 : Math.max(0, raw - disc), lastPaidDate: ref.lastPaidDate || '', lastPaidAmount: ref.lastPaidAmount ?? '', isBlocked: st.status === 'Inativo' || ref.status === 'Inativo' || overdue || rep.isExpired, isOverdue: overdue, medicalReportExpired: rep.isExpired, medicalReportDaysRemaining: rep.daysRemaining, hasMedicalReport: rep.hasReport, hasOneTimeReferralDiscount: Boolean(ref.referralDiscountPending && !ref.referralDiscountUsed && cred > 0) };
 }
 
