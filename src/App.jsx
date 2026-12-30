@@ -1099,12 +1099,12 @@ export default function App() {
 
     const adB = st.category === 'Adultos (16+)' || isAdultBelt(st.beltId), tgt = adB ? adultClasses(st.beltId) : kidsClasses(st.age, st.beltId), pct = tgt > 0 ? Math.min(100, Math.round((st.classesInCurrentDegree / tgt) * 100)) : 100;
     const nowTime = new Date(), nowMin = nowTime.getHours() * 60 + nowTime.getMinutes(), todayWd = nowTime.getDay();
-    const isSchedOpenNow = (sc) => {
+    const isManualSchedOpenNow = (sc) => {
       if (!sc || !targetWds(sc, nowTime).includes(todayWd)) return false;
       const diff = nowMin - minOf(sc.time);
-      return diff >= -10 && diff <= 15;
+      return diff >= -15 && nowMin <= 23 * 60 + 59;
     };
-    const openSchedules = orderedSched.filter(isSchedOpenNow);
+    const openSchedules = orderedSched.filter(isManualSchedOpenNow);
     const selSc = openSchedules.find(s => s.id === stSchedId) || openSchedules[0] || null;
     const selD = selSc ? schedDate(selSc, nowTime) : todayPt(nowTime);
     const marked = selSc ? hasStAtt(st, selD) : false;
@@ -1114,14 +1114,14 @@ export default function App() {
         <div className="flex justify-between items-center">
           <div>
             <h3 className="text-sm font-black flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-400" /> Presença no Tatame</h3>
-            <p className="text-[10px] text-slate-400">Janela manual: 10 min antes até 15 min depois</p>
+            <p className="text-[10px] text-slate-400">Janela manual: 15 min antes até meia-noite de hoje</p>
           </div>
           <button type="button" onClick={() => setStTab('historico')} className="text-xs font-bold text-emerald-400">Histórico ({hist.length})</button>
         </div>
         {pq.map(c => <div key={c.id} className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 flex justify-between text-xs"><span><strong className="text-emerald-400 font-mono mr-1.5">{c.date}</strong>{c.label}</span><button type="button" onClick={async () => { const rem = pq.filter(x => x.id !== c.id); await saveSt({ ...st, pendingCheckins: rem, pendingCheckin: rem[0] || null }); }} className="text-red-300 underline">Cancelar</button></div>)}
         {openSchedules.length === 0 ? (
           <div className="bg-slate-950 border border-slate-800 rounded-2xl p-3.5 text-center text-xs text-slate-400">
-            Fora do horário de check-in (-10/+15 min). Use o Totem Facial ou aguarde a abertura da turma.
+            Nenhuma turma aberta no app agora (abre 15 min antes até 23:59). No Totem Facial segue -10/+15 min.
           </div>
         ) : (
           openSchedules.map(sc => {
@@ -1132,8 +1132,8 @@ export default function App() {
         <button
           disabled={f.isBlocked || !selSc || marked}
           onClick={async () => {
-            if (!selSc || !isSchedOpenNow(selSc)) {
-              errNotify('Fora do horário de check-in (-10/+15 min).');
+            if (!selSc || !isManualSchedOpenNow(selSc)) {
+              errNotify('Fora da janela manual (15 min antes até meia-noite).');
               return;
             }
             const nq = [...pq, { id: uid('chk'), scheduleId: selSc.id, label: `${selSc.time} — ${selSc.title} (${selSc.tatame})`, date: selD }];
@@ -1142,7 +1142,7 @@ export default function App() {
           }}
           className={`w-full py-3.5 rounded-2xl font-black text-sm ${!selSc || f.isBlocked ? 'bg-slate-800 text-slate-400' : marked ? 'bg-slate-800 text-emerald-300' : 'bg-amber-500 text-slate-950'}`}
         >
-          {f.isBlocked ? 'Presença Bloqueada' : !selSc ? 'Fora da Janela (-10/+15 min)' : marked ? `Já Marcado em ${selD}` : `Marcar Presença (${selD} • ${selSc.time})`}
+          {f.isBlocked ? 'Presença Bloqueada' : !selSc ? 'Fora da Janela Manual' : marked ? `Já Marcado em ${selD}` : `Marcar Presença (${selD} • ${selSc.time})`}
         </button>
       </div>
     );
