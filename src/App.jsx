@@ -223,6 +223,40 @@ const kidsClasses = (age, id) => age <= 6 ? 12 : age <= 12 ? (id.startsWith('bra
 const refDisc5 = (fee) => Math.round((Math.max(0, +fee || 0) * REFERRAL_DISCOUNT_PERCENT) / 100);
 const attOrigin = (att) => (att?.origin === 'totem' || String(att?.confirmedBy || '').toLowerCase().includes('totem')) ? 'Totem Facial' : 'Manual';
 
+function diffStudentChanges(prev, next) {
+  if (!prev || !next) return '';
+  const items = [];
+  const cmp = (label, a, b, fmt = (v) => v || 'vazio') => {
+    const va = String(a ?? '').trim();
+    const vb = String(b ?? '').trim();
+    if (va !== vb) items.push(`${label}: ${fmt(va)} → ${fmt(vb)}`);
+  };
+  cmp('Nome', prev.name, next.name);
+  cmp('Código', prev.code, next.code);
+  if (String(prev.password ?? '') !== String(next.password ?? '')) items.push('Senha alterada');
+  cmp('WhatsApp', prev.phone, next.phone);
+  cmp('E-mail', prev.email, next.email);
+  cmp('Nascimento', prev.birthDate, next.birthDate);
+  cmp('Categoria', prev.category, next.category);
+  cmp('Faixa', prev.beltId, next.beltId);
+  cmp('Graus', prev.degrees ?? 0, next.degrees ?? 0);
+  cmp('Aulas no grau', prev.classesInCurrentDegree ?? 0, next.classesInCurrentDegree ?? 0);
+  cmp('Últ. graduação', prev.lastGraduationDate, next.lastGraduationDate);
+  cmp('Mensalidade', prev.fee ?? 0, next.fee ?? 0, (v) => `R$ ${v}`);
+  cmp('Vencimento', prev.dueDay ?? 5, next.dueDay ?? 5, (v) => `dia ${v}`);
+  cmp('Pagamento', prev.paymentStatus, next.paymentStatus);
+  cmp('Status', prev.status, next.status);
+  if (Boolean(prev.isPromotedAdmin) !== Boolean(next.isPromotedAdmin)) {
+    items.push(`Admin: ${prev.isPromotedAdmin ? 'Sim' : 'Não'} → ${next.isPromotedAdmin ? 'Sim' : 'Não'}`);
+  }
+  const prevMerits = (prev.meritStripes || []).map(m => m.color).join(',');
+  const nextMerits = (next.meritStripes || []).map(m => m.color).join(',');
+  if (prevMerits !== nextMerits) {
+    items.push(`Méritos: [${prevMerits || 'nenhum'}] → [${nextMerits || 'nenhum'}]`);
+  }
+  return items.join(' | ');
+}
+
 function monthsSinceIso(isoDate) {
   if (!isoDate) return null;
   const dt = new Date(`${isoDate}T12:00:00`);
@@ -973,7 +1007,35 @@ export default function App() {
               const beltChg = Boolean(prev && prev.beltId !== editSt.beltId), degChg = Boolean(prev && (+prev.degrees || 0) !== (+editSt.degrees || 0)), gradChg = beltChg || degChg;
               const rawCls = gradChg ? 0 : (+editSt.classesInCurrentDegree || 0), lockCls = ownAdm ? Math.min(rawCls, +prev?.classesInCurrentDegree || 0) : rawCls;
               const nextGradDate = editSt.lastGraduationDate || (gradChg ? todayIso(nowD) : (prev?.lastGraduationDate || ''));
-              await saveSt({ ...editSt, password: editSt.password.trim(), age: calcAge(editSt.birthDate) ?? editSt.age ?? 18, degrees: +editSt.degrees || 0, classesInCurrentDegree: lockCls, lastGraduationDate: nextGradDate, meritStripes: Array.isArray(editSt.meritStripes) ? editSt.meritStripes : [], dismissedGraduationAlertKey: gradChg ? '' : (editSt.dismissedGraduationAlertKey || ''), familyRole: famRole, familyTitularId: titId, familyAdults: famRole === 'titular' ? (+editSt.familyAdults || 0) : 0, familyKids: famRole === 'titular' ? (+editSt.familyKids || 0) : 0, familyPlanId: famRole === 'titular' ? fc.planId : '', fee: famRole === 'dependente' ? 0 : (+editSt.fee || 0), creditBalance: famRole === 'dependente' ? 0 : Math.max(0, +editSt.creditBalance || 0), dueDay: +editSt.dueDay || 5, paidCompetence: paidNow ? curComp : '', lastPaidDate: paidNow ? (editSt.lastPaidDate?.startsWith(curComp) ? editSt.lastPaidDate : todayIso(nowD)) : '', lastUnblockedCycleKey: paidNow ? cycleKey(editSt.dueDay, nowD) : '', pendingPaymentMethod: paidNow ? '' : (editSt.pendingPaymentMethod || ''), isPromotedAdmin: Boolean(editSt.isPromotedAdmin), adminPermissions: normPerms(editSt) }, { type: beltChg ? 'TROCA_FAIXA' : degChg ? 'TROCA_GRAU' : 'EDICAO_ALUNO', description: `atualizou ${editSt.name} (${editSt.code})${gradChg ? ' [Aulas zeradas]' : ''}` });
+              const updatedStudent = {
+                ...editSt,
+                password: editSt.password.trim(),
+                age: calcAge(editSt.birthDate) ?? editSt.age ?? 18,
+                degrees: +editSt.degrees || 0,
+                classesInCurrentDegree: lockCls,
+                lastGraduationDate: nextGradDate,
+                meritStripes: Array.isArray(editSt.meritStripes) ? editSt.meritStripes : [],
+                dismissedGraduationAlertKey: gradChg ? '' : (editSt.dismissedGraduationAlertKey || ''),
+                familyRole: famRole,
+                familyTitularId: titId,
+                familyAdults: famRole === 'titular' ? (+editSt.familyAdults || 0) : 0,
+                familyKids: famRole === 'titular' ? (+editSt.familyKids || 0) : 0,
+                familyPlanId: famRole === 'titular' ? fc.planId : '',
+                fee: famRole === 'dependente' ? 0 : (+editSt.fee || 0),
+                creditBalance: famRole === 'dependente' ? 0 : Math.max(0, +editSt.creditBalance || 0),
+                dueDay: +editSt.dueDay || 5,
+                paidCompetence: paidNow ? curComp : '',
+                lastPaidDate: paidNow ? (editSt.lastPaidDate?.startsWith(curComp) ? editSt.lastPaidDate : todayIso(nowD)) : '',
+                lastUnblockedCycleKey: paidNow ? cycleKey(editSt.dueDay, nowD) : '',
+                pendingPaymentMethod: paidNow ? '' : (editSt.pendingPaymentMethod || ''),
+                isPromotedAdmin: Boolean(editSt.isPromotedAdmin),
+                adminPermissions: normPerms(editSt)
+              };
+              const changes = prev ? diffStudentChanges(prev, updatedStudent) : '';
+              await saveSt(updatedStudent, {
+                type: beltChg ? 'TROCA_FAIXA' : degChg ? 'TROCA_GRAU' : 'EDICAO_ALUNO',
+                description: `atualizou ${editSt.name} (${editSt.code})${gradChg ? ' [Aulas zeradas]' : ''}${changes ? ` — ${changes}` : ''}`
+              });
               setEditSt(null); setDelConf(false); toastNotify(`Ficha de ${editSt.name} salva!`);
             }} className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-3 my-auto max-h-[90vh] overflow-y-auto text-xs">
               <div className="flex justify-between"><h3 className="font-bold text-base text-amber-400 flex items-center gap-2"><Settings className="w-4 h-4" /> Ficha Cadastral do Aluno</h3><button type="button" onClick={() => { setEditSt(null); setDelConf(false); }}><X className="w-4 h-4" /></button></div>
@@ -1281,7 +1343,7 @@ export default function App() {
         {tab === 'cadastrados' && <div className="space-y-2.5"><input type="text" placeholder="Buscar..." value={q} onChange={(e) => setQ(e.target.value)} className="w-full bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 text-sm" />{ordSts.filter(s => matchQ(s, qN)).map(stCard)}</div>}
         {tab === 'financeiro' && <div className="space-y-3"><div className="grid grid-cols-2 gap-3"><div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">Recebido</div><div className="text-xl font-black text-emerald-400">R$ {revOk},00</div></div><div className="bg-slate-900 border border-slate-800 rounded-2xl p-4"><div className="text-xs text-slate-400">A Receber</div><div className="text-xl font-black text-amber-400">R$ {revPend},00</div></div></div>{ordSts.filter(s => { const st = finState(s, students, config.dueToleranceDays).paymentStatus; return finFilter === 'todos' || (finFilter === 'aguardando' && st === 'Aguardando aprovação') || (finFilter === 'pendente' && ['Pendente', 'Vencido'].includes(st)) || (finFilter === 'em_dia' && st === 'Em dia'); }).map(s => { const f = finState(s, students, config.dueToleranceDays); return <div key={s.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 flex justify-between items-center text-xs"><div className="flex items-center gap-2.5 min-w-0"><AvatarThumb photo={s.photo} name={s.name} size="w-9 h-9" /><div className="truncate"><strong>{s.name}</strong> • R$ {f.chargeAmount},00 • {f.paymentStatus}</div></div><div className="flex gap-1.5 shrink-0">{!f.isDependent && (f.paymentStatus === 'Em dia' ? <button onClick={() => saveSt({ ...s, paymentStatus: 'Pendente', paidCompetence: '', lastPaidDate: '', lastUnblockedCycleKey: '' })} className="px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 font-bold">Em dia ✓</button> : <button onClick={() => setPaySt(s)} className="px-3 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold">Dar Baixa</button>)}{!f.isDependent && <><button onClick={() => { setFeeSt(s); setFeeVal(String(s.fee ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-amber-300 font-bold">Valor</button><button onClick={() => { setCredSt(s); setCredDate(s.lastPaidDate || ''); setCredAmt(String(s.lastPaidAmount ?? s.fee ?? 0)); setCredBal(String(s.creditBalance ?? 0)); }} className="px-2.5 py-1.5 rounded-xl bg-slate-800 text-emerald-300 font-bold">Crédito</button></>}</div></div>; })}</div>}
         {tab === 'controle_master' && <div className="space-y-4"><div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5"><div className="bg-slate-900 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Receita</div><div className="text-lg font-black text-emerald-400">R$ {revOk},00</div></div><div className="bg-slate-900 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Estoque</div><div className="text-lg font-black text-amber-400">R$ {stkProfit},00</div></div><div className="bg-slate-900 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Profs</div><div className="text-lg font-black text-purple-300">-R$ {prPay},00</div></div><div className="bg-slate-900 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Contas</div><div className="text-lg font-black text-red-400">-R$ {bills},00</div></div><div className="bg-slate-900 border border-emerald-500/40 rounded-2xl p-3.5"><div className="text-[11px] text-slate-400">Líquido</div><div className="text-lg font-black text-emerald-400">R$ {net},00</div></div></div>{(finance.stockItems || []).map(i => <div key={i.id} className="bg-slate-900 border border-slate-800 rounded-xl p-3 flex justify-between items-center text-xs"><div><strong>{i.name}</strong> • Estoque: {i.stockQty} • Vendidos: {i.soldQty}</div><button disabled={i.stockQty <= 0} onClick={() => saveFin({ ...finance, stockItems: finance.stockItems.map(x => x.id === i.id ? { ...x, stockQty: x.stockQty - 1, soldQty: x.soldQty + 1 } : x) })} className="px-3 py-1.5 rounded-xl bg-emerald-500 disabled:opacity-40 text-slate-950 font-black">Vender 1</button></div>)}</div>}
-        {tab === 'historico' && <div className="space-y-2">{logs.map(l => <div key={l.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex justify-between gap-2 text-xs"><span><strong className="text-amber-400">[{l.actionType}]</strong> {l.description}</span><span className="text-slate-400 font-mono shrink-0">{l.timestamp}</span></div>)}</div>}
+        {tab === 'historico' && <div className="space-y-2">{logs.map(l => <div key={l.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-3 flex justify-between items-start gap-2 text-xs"><span className="whitespace-pre-line break-words"><strong className="text-amber-400">[{l.actionType}]</strong> {l.description}</span><span className="text-slate-400 font-mono shrink-0">{l.timestamp}</span></div>)}</div>}
         {tab === 'config' && <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 grid sm:grid-cols-2 gap-3 text-xs"><div><label className="text-slate-400 block mb-1">Senha Master</label><input type="text" value={config.masterPass} onChange={(e) => saveCfg({ ...config, masterPass: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div><div><label className="text-slate-400 block mb-1">Chave Pix</label><input type="text" value={config.pixKey} onChange={(e) => saveCfg({ ...config, pixKey: e.target.value })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono" /></div><div><label className="text-slate-400 block mb-1">Mensalidade Adulto</label><input type="number" value={config.adultFee} onChange={(e) => saveCfg({ ...config, adultFee: +e.target.value || 0 })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div><div><label className="text-slate-400 block mb-1">Tolerância (dias)</label><input type="number" min={0} value={config.dueToleranceDays ?? 0} onChange={(e) => saveCfg({ ...config, dueToleranceDays: Math.max(0, +e.target.value || 0) })} className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm" /></div></div>}
       </div>
       {viewPr && <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50"><div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 max-w-md w-full space-y-3 text-xs"><div className="flex justify-between items-center gap-2"><div className="flex items-center gap-2.5 min-w-0"><AvatarThumb photo={viewPr.photo} name={viewPr.name} size="w-11 h-11" ring="border-purple-400/50" textClass="text-purple-300 text-sm" /><h3 className="font-bold text-base truncate">{viewPr.name}</h3></div><button onClick={() => setViewPrId(null)}><X className="w-4 h-4" /></button></div><div className="text-slate-400 space-y-0.5"><div>Celular: <strong className="text-white">{viewPr.phone || 'Não informado'}</strong></div><div>Idade: <strong className="text-white">{calcAge(viewPr.birthDate) ?? viewPr.age ?? 'Não informada'}</strong></div><div>Graduação: <strong className="text-amber-300">{viewPr.beltId || 'preta'} • {viewPr.degrees || 0}º grau</strong></div><div>Última graduação: <strong className="text-emerald-300">{viewPr.lastGraduationDate || 'Não informada'}</strong></div></div>{(viewPr.taughtHistory || []).map(h => <div key={h.id} className="bg-slate-950 rounded-xl px-3 py-2 flex justify-between"><span>{h.label}</span><span className="text-emerald-400 font-mono">{h.date}</span></div>)}</div></div>}
